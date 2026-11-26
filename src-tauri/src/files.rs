@@ -1,0 +1,115 @@
+//! Files handed to the renderer, and the byte "staging" store.
+//!
+//! PDF bytes never travel inside JSON events: the backend stages them under a
+//! numeric id and sends the id; the renderer then fetches the raw bytes with
+//! `take_staged` (an ArrayBuffer, no base64). Each staged entry is taken once.
+
+use serde::Serialize;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU64, Ordering};
+
+#[derive(Default)]
+pub struct Staging {
+    next: AtomicU64,
+    items: Mutex<HashMap<u64, Vec<u8>>>,
+}
+
+impl Staging {
+    pub fn stage(&self, bytes: Vec<u8>) -> u64 {
+        let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        self.items.lock().unwrap().insert(id, bytes);
+        id
+    }
+
+    pub fn take(&self, id: u64) -> Option<Vec<u8>> {
+        self.items.lock().unwrap().remove(&id)
+    }
+}
+
+/** A file for the renderer: its bytes wait in Staging under `stage_id`. */
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedFile {
+    pub stage_id: u64,
+    pub name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+}
+
+pub fn read_and_stage(staging: &Staging, path: &Path) -> std::io::Result<StagedFile> {
+    let bytes = std::fs::read(path)?;
+    Ok(StagedFile {
+        stage_id: staging.stage(bytes),
+        name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.pdf".into()),
+        path: Some(path.to_string_lossy().into_owned()),
+    })
+}
+
+/// Files passed on the command line: by the OS file association ("Open with"), a
+/// file manager or a terminal. Linux launchers may pass file:// URIs. `args`
+/// excludes the executable itself.
+pub fn pdf_paths_from_args<I: IntoIterator<Item = String>>(args: I, cwd: &Path) -> Vec<PathBuf> {
+    let mut paths = Vec::new();
+    for arg in args {
+        if arg.starts_with('-') {
+            continue;
+        }
+        let candidate = match file_url_to_path(&arg) {
+            Some(p) => p,
+            None if arg.contains("://") => continue,
+            None => PathBuf::from(&arg),
+        };
+        let full = if candidate.is_absolute() { candidate } else { cwd.join(candidate) };
+        if full.is_file() {
+            paths.push(full);
+        }
+    }
+    paths
+}
+
+fn file_url_to_path(arg: &str) -> Option<PathBuf> {
+    let rest = arg.strip_prefix("file://").or_else(|| arg.strip_prefix("FILE://"))?;
+    let decoded = percent_encoding::percent_decode_str(rest).decode_utf8().ok()?.into_owned();
+    // file:///C:/x on Windows, file:///home/x elsewhere; ignore a "localhost" host.
+    let decoded = decoded.strip_prefix("localhost").unwrap_or(&decoded).to_string();
+    if cfg!(windows) {
+        Some(PathBuf::from(decoded.trim_start_matches('/').replace('/', "\\")))
+    } else {
+        Some(PathBuf::from(decoded))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn staging_hands_each_entry_out_once() {
+        let staging = Staging::default();
+        let id = staging.stage(vec![1, 2, 3]);
+        assert_eq!(staging.take(id), Some(vec![1, 2, 3]));
+        assert_eq!(staging.take(id), None);
+    }
+
+    #[test]
+    fn args_keep_existing_files_only() {
+        let dir = std::env::temp_dir().join(format!("simpler-pdf-args-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a b.pdf");
+        std::fs::write(&file, b"%PDF").unwrap();
+        let url = if cfg!(windows) {
+            format!("file:///{}", file.to_string_lossy().replace('\\', "/").replace(' ', "%20"))
+        } else {
+            format!("file://{}", file.to_string_lossy().replace(' ', "%20"))
+        };
+        let found = pdf_paths_from_args(
+            vec!["--flag".into(), "a b.pdf".into(), "missing.pdf".into(), url, "https://x/y.pdf".into()],
+            &dir,
+        );
+        assert_eq!(found.len(), 2);
+        assert!(found.iter().all(|p| p.ends_with("a b.pdf")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+}

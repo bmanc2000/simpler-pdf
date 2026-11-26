@@ -1,0 +1,101 @@
+import type { AiBridge } from "../shared/ai/types";
+import type { Disposable } from "../core/disposable";
+
+export interface OpenedFile {
+  name: string;
+  /** Absolute path on disk, when the host knows it. */
+  path?: string;
+  data: Uint8Array;
+}
+
+/** Everything needed to recreate a tab elsewhere (another group or window). */
+export interface TabPayload extends OpenedFile {
+  password?: string;
+  page?: number;
+  /** A ZoomValue: a preset name such as "page-width", or a numeric scale. */
+  zoom?: string | number;
+}
+
+/** Where a tab dragged out of a window should land, in screen coordinates. */
+export interface ScreenPoint {
+  x: number;
+  y: number;
+}
+
+export interface PrinterInfo {
+  name: string;
+  displayName: string;
+  isDefault: boolean;
+}
+
+export interface PrintJobOptions {
+  /** Printer name; omitted for the system default. */
+  deviceName?: string;
+  copies: number;
+  collate: boolean;
+  duplexMode: "simplex" | "longEdge" | "shortEdge";
+  color: boolean;
+  landscape: boolean;
+  /** Paper size name; lets Windows select the standard paper (needed for two-sided printing on many drivers). */
+  paper: "letter" | "legal" | "tabloid" | "a3" | "a4" | "a5";
+  /** Open the system print dialog, pre-filled with these settings, instead of printing directly. */
+  showSystemDialog?: boolean;
+  /** Paper size in microns (1/1000 mm), as Chromium expects. */
+  pageSize: { width: number; height: number };
+}
+
+/**
+ * Everything the app needs from the environment it runs in. The Electron host
+ * talks to the Rust backend; the web host uses plain browser APIs. Adding a new
+ * host (e.g. a browser extension) means implementing this interface.
+ */
+export interface Host {
+  readonly kind: "tauri" | "web";
+  readonly isMac: boolean;
+  /** Whether tabs can be moved into separate windows. */
+  readonly supportsWindows: boolean;
+  openFileDialog(): Promise<OpenedFile[]>;
+  /** Printers the user can choose from; empty when the host can't list them. */
+  getPrinters(): Promise<PrinterInfo[]>;
+  /**
+   * Print the current page contents. With `options` the job goes straight to the
+   * printer with those settings; without, the platform print dialog is shown.
+   */
+  print(options?: PrintJobOptions): Promise<void>;
+  setTitle(title: string): void;
+  /** Files pushed by the environment: OS "Open with", command line, menus. */
+  onFileOpened(callback: (file: OpenedFile) => void): Disposable;
+  /** Commands triggered outside the page, e.g. the native application menu. */
+  onCommand(callback: (commandId: string) => void): Disposable;
+  /** Called once the app is ready to receive files and commands. */
+  ready(): void;
+
+  /** This window's id, used to address tabs across windows. */
+  windowId(): Promise<number>;
+  /** Open the tab in a new window (optionally at a screen position). */
+  detachTab(payload: TabPayload, at?: ScreenPoint): Promise<void>;
+  /** Ask another window to hand over one of its tabs; resolves to null if it's gone. */
+  requestTab(sourceWindowId: number, tabId: string): Promise<TabPayload | null>;
+  /** Another window asks for one of this window's tabs (which this window then closes). */
+  onTabRequested(callback: (tabId: string) => Promise<TabPayload | null>): Disposable;
+  /** A tab handed to this window, e.g. right after it was created by detachTab. */
+  onTabAdopted(callback: (payload: TabPayload) => void): Disposable;
+  closeWindow(): void;
+  /** Chat with AI services about the open document; only the desktop app has it (the main process makes the requests). */
+  readonly ai?: AiBridge;
+  /** Open a web or mail link in the user's browser / mail app. */
+  openExternal?(url: string): Promise<void>;
+  /** Whether this app is the OS's default PDF viewer; only the desktop app knows. */
+  defaultViewerStatus?(): Promise<DefaultViewerStatus>;
+  /** Make it the default (or open the OS page where the user can); resolves to the new status. */
+  makeDefaultViewer?(): Promise<DefaultViewerStatus>;
+}
+
+export interface DefaultViewerStatus {
+  /** null when the platform can't tell. */
+  isDefault: boolean | null;
+  /** Whether makeDefaultViewer can do anything here (e.g. false for an uninstalled dev build). */
+  canChange: boolean;
+  /** What makeDefaultViewer does, worded for the UI, e.g. "Opens Windows Settings". */
+  how: string;
+}

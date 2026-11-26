@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data: blob:; connect-src 'self' data: blob: ws: ipc: http://ipc.localhost; worker-src 'self' blob:; object-src 'none'; base-uri 'self'"
+    />
+    <meta name="color-scheme" content="light dark" />
+    <title>Simpler PDF</title>
+  </head>
+  <body>
+    <div id="app">
+      <header id="toolbar" class="toolbar" role="toolbar" aria-label="Main toolbar"></header>
+      <div class="workspace">
+        <aside id="sidebar" class="app-sidebar" aria-label="Navigation"></aside>
+        <main class="viewer-area">
+          <div id="groups" class="groups"></div>
+          <section id="welcome" class="welcome">
+            <div class="welcome-card">
+              <h1>Simpler PDF</h1>
+              <p>Open a PDF or drop one anywhere in this window.</p>
+              <button id="welcomeOpen" type="button" class="button button-primary">Open PDF…</button>
+            </div>
+          </section>
+        </main>
+      </div>
+    </div>
+    <div id="printContainer" aria-hidden="true"></div>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

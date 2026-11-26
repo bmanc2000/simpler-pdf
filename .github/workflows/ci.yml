@@ -1,0 +1,35 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    # Pinned: ubuntu-latest is now 26.04, which has no cups-pdf for the virtual printer below.
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+      - run: npx playwright install-deps chromium
+      # A virtual CUPS printer, so the e2e suite can check settings reach a real print driver.
+      - run: |
+          sudo apt-get update
+          sudo apt-get install -y cups cups-pdf
+          sudo systemctl start cups
+          sudo tests/e2e/setup-virtual-printer.sh
+      - run: xvfb-run -a npm run test:e2e
+        env:
+          E2E_PRINTER: VirtualDuplex
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: e2e-screenshots
+          path: tests/e2e/artifacts/

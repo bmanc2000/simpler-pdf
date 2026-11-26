@@ -1,0 +1,360 @@
+//! App windows: creation, the "ready" handshake, delivering files and menu
+//! commands, and moving tabs between windows.
+
+use crate::files::{StagedFile, Staging, read_and_stage};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::PathBuf;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::time::Duration;
+use tauri::ipc::{InvokeBody, Request};
+use tauri::{AppHandle, Emitter, EventTarget, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
+use tokio::sync::oneshot;
+
+pub const TITLE: &str = "Simpler PDF";
+
+/// Something to send once a window's renderer has loaded.
+type Pending = Box<dyn FnOnce(&AppHandle, &str) + Send>;
+
+#[derive(Default)]
+struct WindowState {
+    ready: bool,
+    queue: Vec<Pending>,
+}
+
+#[derive(Default)]
+pub struct Windows {
+    next_id: AtomicU32,
+    state: Mutex<HashMap<String, WindowState>>,
+    last_focused: Mutex<Option<String>>,
+    next_request: AtomicU64,
+    hand_overs: Mutex<HashMap<u64, oneshot::Sender<Option<(TabMeta, Vec<u8>)>>>>,
+    /// Serialises file opening, so tabs appear in the order files were given.
+    open_lock: tokio::sync::Mutex<()>,
+}
+
+pub fn label_for(id: u32) -> String {
+    format!("w{id}")
+}
+
+pub fn id_of(label: &str) -> u32 {
+    label.trim_start_matches('w').parse().unwrap_or(0)
+}
+
+/// Everything about a tab except its bytes (those travel separately).
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TabMeta {
+    pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub password: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
+    /// A preset name such as "page-width", or a numeric scale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub zoom: Option<Value>,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StagedTab {
+    pub stage_id: u64,
+    #[serde(flatten)]
+    pub meta: TabMeta,
+}
+
+#[derive(Clone, Copy, Deserialize)]
+pub struct ScreenPoint {
+    pub x: f64,
+    pub y: f64,
+}
+
+pub fn create_window(app: &AppHandle, at: Option<ScreenPoint>, size: Option<(f64, f64)>) -> tauri::Result<WebviewWindow> {
+    let windows = app.state::<Windows>();
+    let id = windows.next_id.fetch_add(1, Ordering::Relaxed) + 1;
+    let label = label_for(id);
+    windows.state.lock().unwrap().insert(label.clone(), WindowState::default());
+
+    let (width, height) = size.unwrap_or((1200.0, 900.0));
+    let opener = app.clone();
+    let mut builder = WebviewWindowBuilder::new(app, &label, WebviewUrl::App("index.html".into()))
+        .title(TITLE)
+        .inner_size(width, height)
+        .min_inner_size(480.0, 360.0)
+        .background_color(tauri::window::Color(0x3b, 0x3d, 0x41, 0xff))
+        .visible(false)
+        .disable_drag_drop_handler()
+        // Links inside PDFs open in the user's browser, never inside the app.
+        .on_navigation(move |url| {
+            let internal = matches!(url.scheme(), "tauri" | "asset")
+                || url.host_str() == Some("tauri.localhost")
+                || url.host_str() == Some("localhost") && cfg!(debug_assertions);
+            if !internal && matches!(url.scheme(), "http" | "https" | "mailto") {
+                open_external(&opener, url.as_str());
+            }
+            internal
+        });
+    let opener = app.clone();
+    builder = builder.on_new_window(move |url, _features| {
+        if matches!(url.scheme(), "http" | "https" | "mailto") {
+            open_external(&opener, url.as_str());
+        }
+        tauri::webview::NewWindowResponse::Deny
+    });
+    if let Some(at) = at {
+        // A torn-off tab's window appears under the cursor, holding it by the tab strip.
+        builder = builder.position(at.x - 120.0, at.y - 60.0);
+    }
+    let window = builder.build()?;
+
+    let handle = app.clone();
+    let event_label = label.clone();
+    window.on_window_event(move |event| match event {
+        tauri::WindowEvent::Focused(true) => {
+            *handle.state::<Windows>().last_focused.lock().unwrap() = Some(event_label.clone());
+        }
+        tauri::WindowEvent::Destroyed => {
+            let windows = handle.state::<Windows>();
+            windows.state.lock().unwrap().remove(&event_label);
+            let mut last = windows.last_focused.lock().unwrap();
+            if last.as_deref() == Some(event_label.as_str()) {
+                *last = None;
+            }
+        }
+        _ => {}
+    });
+    Ok(window)
+}
+
+fn open_external(app: &AppHandle, url: &str) {
+    use tauri_plugin_opener::OpenerExt;
+    if let Err(error) = app.opener().open_url(url, None::<&str>) {
+        log::warn!("could not open {url}: {error}");
+    }
+}
+
+/// Runs `send` now if the window's renderer is ready, otherwise once it is.
+pub fn deliver(app: &AppHandle, label: &str, send: impl FnOnce(&AppHandle, &str) + Send + 'static) {
+    let windows = app.state::<Windows>();
+    let mut state = windows.state.lock().unwrap();
+    match state.get_mut(label) {
+        Some(entry) if entry.ready => {
+            drop(state);
+            send(app, label);
+        }
+        Some(entry) => entry.queue.push(Box::new(send)),
+        None => {}
+    }
+}
+
+pub fn emit_to<S: Serialize + Clone>(app: &AppHandle, label: &str, event: &str, payload: S) {
+    if let Err(error) = app.emit_to(EventTarget::webview_window(label), event, payload) {
+        log::warn!("could not send {event} to {label}: {error}");
+    }
+}
+
+/// The window that should receive files and menu commands (creating one if none is open).
+pub fn target_window(app: &AppHandle) -> String {
+    let windows = app.state::<Windows>();
+    let focused = app.webview_windows().into_iter().find(|(_, w)| w.is_focused().unwrap_or(false)).map(|(l, _)| l);
+    let last = windows.last_focused.lock().unwrap().clone();
+    for label in [focused, last].into_iter().flatten() {
+        if app.get_webview_window(&label).is_some() {
+            return label;
+        }
+    }
+    if let Some(label) = app.webview_windows().keys().next() {
+        return label.clone();
+    }
+    create_window(app, None, None).map(|w| w.label().to_string()).unwrap_or_default()
+}
+
+pub fn send_command(app: &AppHandle, command_id: &str) {
+    let label = target_window(app);
+    let command = command_id.to_string();
+    deliver(app, &label, move |app, label| emit_to(app, label, "app-command", command));
+}
+
+/// Opens files (in order) as tabs in the target window, and focuses it.
+pub async fn open_paths(app: AppHandle, paths: Vec<PathBuf>) {
+    if paths.is_empty() {
+        return;
+    }
+    let windows = app.state::<Windows>();
+    let _guard = windows.open_lock.lock().await;
+    for path in paths {
+        let staging = app.state::<Staging>();
+        match read_and_stage(&staging, &path) {
+            Ok(file) => {
+                let label = target_window(&app);
+                deliver(&app, &label, move |app, label| emit_to(app, label, "file-opened", file));
+            }
+            Err(error) => {
+                use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                app.dialog()
+                    .message(format!("{}\n\n{error}", path.display()))
+                    .title("Could not open file")
+                    .kind(MessageDialogKind::Error)
+                    .show(|_| {});
+            }
+        }
+    }
+}
+
+pub fn focus(app: &AppHandle) {
+    let label = target_window(app);
+    if let Some(window) = app.get_webview_window(&label) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+/// Reads a raw-body invoke: JSON metadata in the percent-encoded `x-meta` header, bytes in the body.
+pub fn raw_request<T: for<'de> Deserialize<'de>>(request: &Request<'_>) -> Result<(T, Vec<u8>), String> {
+    let header = request.headers().get("x-meta").ok_or("missing x-meta header")?;
+    let decoded = percent_encoding::percent_decode(header.as_bytes()).decode_utf8().map_err(|e| e.to_string())?;
+    let meta = serde_json::from_str(&decoded).map_err(|e| e.to_string())?;
+    let bytes = match request.body() {
+        InvokeBody::Raw(bytes) => bytes.clone(),
+        InvokeBody::Json(_) => Vec::new(),
+    };
+    Ok((meta, bytes))
+}
+
+// ---- commands ----
+
+#[tauri::command]
+pub fn renderer_ready(app: AppHandle, window: WebviewWindow) {
+    let label = window.label().to_string();
+    let pending = {
+        let windows = app.state::<Windows>();
+        let mut state = windows.state.lock().unwrap();
+        let Some(entry) = state.get_mut(&label) else { return };
+        entry.ready = true;
+        std::mem::take(&mut entry.queue)
+    };
+    let _ = window.show();
+    for send in pending {
+        send(&app, &label);
+    }
+}
+
+#[tauri::command]
+pub fn take_staged(staging: tauri::State<'_, Staging>, id: u64) -> Result<tauri::ipc::Response, String> {
+    staging.take(id).map(tauri::ipc::Response::new).ok_or_else(|| "That file is no longer available.".into())
+}
+
+#[tauri::command]
+pub async fn open_file_dialog(app: AppHandle, window: WebviewWindow) -> Result<Vec<StagedFile>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = oneshot::channel();
+    app.dialog()
+        .file()
+        .set_parent(&window)
+        .add_filter("PDF Documents", &["pdf"])
+        .pick_files(move |files| {
+            let _ = tx.send(files);
+        });
+    let picked = rx.await.map_err(|e| e.to_string())?.unwrap_or_default();
+    let staging = app.state::<Staging>();
+    let mut out = Vec::new();
+    for file in picked {
+        let path = file.into_path().map_err(|e| e.to_string())?;
+        out.push(read_and_stage(&staging, &path).map_err(|e| format!("{}: {e}", path.display()))?);
+    }
+    Ok(out)
+}
+
+#[tauri::command]
+pub fn window_id(window: WebviewWindow) -> u32 {
+    id_of(window.label())
+}
+
+#[tauri::command]
+pub fn close_window(window: WebviewWindow) {
+    let _ = window.close();
+}
+
+#[tauri::command]
+pub fn set_title(window: WebviewWindow, title: String) {
+    let _ = window.set_title(&title);
+}
+
+#[derive(Deserialize)]
+struct DetachMeta {
+    payload: TabMeta,
+    at: Option<ScreenPoint>,
+}
+
+/// Raw body: the tab's bytes. Opens the tab in a new window.
+#[tauri::command]
+pub fn detach_tab(app: AppHandle, window: WebviewWindow, request: Request<'_>) -> Result<(), String> {
+    let (meta, bytes): (DetachMeta, Vec<u8>) = raw_request(&request)?;
+    let size = window
+        .inner_size()
+        .ok()
+        .and_then(|s| window.scale_factor().ok().map(|f| (s.width as f64 / f, s.height as f64 / f)));
+    let target = create_window(&app, meta.at, size).map_err(|e| e.to_string())?;
+    let stage_id = app.state::<Staging>().stage(bytes);
+    let tab = StagedTab { stage_id, meta: meta.payload };
+    deliver(&app, target.label(), move |app, label| emit_to(app, label, "tab-adopted", tab));
+    Ok(())
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TabRequested {
+    request_id: u64,
+    tab_id: String,
+}
+
+/// Asks another window for one of its tabs; resolves to null if it doesn't answer.
+#[tauri::command]
+pub async fn request_tab(app: AppHandle, source_window_id: u32, tab_id: String) -> Result<Option<StagedTab>, String> {
+    let label = label_for(source_window_id);
+    if app.get_webview_window(&label).is_none() {
+        return Ok(None);
+    }
+    let windows = app.state::<Windows>();
+    let request_id = windows.next_request.fetch_add(1, Ordering::Relaxed) + 1;
+    let (tx, rx) = oneshot::channel();
+    windows.hand_overs.lock().unwrap().insert(request_id, tx);
+    emit_to(&app, &label, "tab-requested", TabRequested { request_id, tab_id });
+    let answer = tokio::time::timeout(Duration::from_secs(15), rx).await;
+    windows.hand_overs.lock().unwrap().remove(&request_id);
+    match answer {
+        Ok(Ok(Some((meta, bytes)))) => Ok(Some(StagedTab { stage_id: app.state::<Staging>().stage(bytes), meta })),
+        _ => Ok(None),
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct HandOverMeta {
+    request_id: u64,
+    payload: Option<TabMeta>,
+}
+
+/// Raw body: the tab's bytes, in reply to "tab-requested".
+#[tauri::command]
+pub fn tab_handed_over(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+    let (meta, bytes): (HandOverMeta, Vec<u8>) = raw_request(&request)?;
+    if let Some(tx) = app.state::<Windows>().hand_overs.lock().unwrap().remove(&meta.request_id) {
+        let _ = tx.send(meta.payload.map(|m| (m, bytes)));
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
+    if !(url.starts_with("https://") || url.starts_with("http://") || url.starts_with("mailto:")) {
+        return Err("Only web and mail links can be opened.".into());
+    }
+    open_external(&app, &url);
+    Ok(())
+}

@@ -1,0 +1,272 @@
+import { CommandRegistry, KeybindingService } from "./core/commands";
+import { DisposableStore } from "./core/disposable";
+import { EventBus } from "./core/event-bus";
+import { PluginManager, type AppEvents, type Plugin, type PluginContext } from "./core/plugin";
+import type { Host, OpenedFile, TabPayload } from "./host";
+import { Overlays } from "./ui/overlays";
+import { Sidebar } from "./ui/sidebar";
+import { Toolbar } from "./ui/toolbar";
+import { OpenCancelledError, type ViewerEvents, type ZoomValue } from "./viewer/document-viewer";
+import { ActiveViewer } from "./workspace/active-viewer";
+import { Workspace, type DropTarget, type Tab } from "./workspace/workspace";
+
+const APP_NAME = "Simpler PDF";
+
+function requireElement<T extends HTMLElement>(root: ParentNode, selector: string): T {
+  const element = root.querySelector<T>(selector);
+  if (!element) throw new Error(`Missing element ${selector}`);
+  return element;
+}
+
+/**
+ * Composition root. Owns the core services and hands them to plugins; every
+ * user-facing feature beyond opening documents in tabs lives in a plugin.
+ */
+export class App {
+  readonly commands = new CommandRegistry();
+  readonly events = new EventBus<AppEvents>();
+  readonly workspace: Workspace;
+  readonly viewer: ActiveViewer;
+  readonly toolbar: Toolbar;
+  readonly sidebar: Sidebar;
+  readonly overlays: Overlays;
+  readonly plugins: PluginManager;
+  private readonly disposables = new DisposableStore();
+  private readonly activeViewerSubscriptions = new DisposableStore();
+  private readonly welcome: HTMLElement;
+
+  constructor(
+    readonly host: Host,
+    root: HTMLElement,
+  ) {
+    this.overlays = new Overlays(document.body);
+    this.workspace = new Workspace(requireElement(root, "#groups"), (reason, fileName) =>
+      this.overlays.prompt({
+        title: reason === "incorrect" ? "Incorrect password" : "Password required",
+        message:
+          reason === "incorrect"
+            ? `That password didn’t unlock “${fileName}”. Please try again.`
+            : `“${fileName}” is protected. Enter its password to open it.`,
+        type: "password",
+        confirmLabel: "Open",
+      }),
+    );
+    this.viewer = new ActiveViewer(this.workspace);
+    this.toolbar = new Toolbar(requireElement(root, "#toolbar"), this.commands, host.isMac);
+    this.sidebar = new Sidebar(requireElement(root, "#sidebar"));
+    this.welcome = requireElement(root, "#welcome");
+
+    this.plugins = new PluginManager(
+      (_plugin, subscriptions): PluginContext => ({
+        host,
+        viewer: this.viewer,
+        workspace: this.workspace,
+        commands: this.commands,
+        events: this.events,
+        toolbar: this.toolbar,
+        sidebar: this.sidebar,
+        overlays: this.overlays,
+        subscriptions,
+      }),
+    );
+
+    this.wireWorkspace();
+    this.registerCoreCommands();
+    this.disposables.add(new KeybindingService(this.commands, host.isMac));
+    this.disposables.add(host.onFileOpened((file) => void this.openFile(file)));
+    this.disposables.add(host.onCommand((id) => void this.commands.execute(id)));
+    this.disposables.add(host.onTabAdopted((payload) => void this.openFile(payload, payload)));
+    this.disposables.add(host.onTabRequested((tabId) => this.handOver(tabId)));
+    this.setupDragAndDrop(root);
+    requireElement<HTMLButtonElement>(root, "#welcomeOpen").addEventListener("click", () => void this.commands.execute("file.open"));
+  }
+
+  use(...plugins: Plugin[]): this {
+    for (const plugin of plugins) this.plugins.register(plugin);
+    return this;
+  }
+
+  async start(): Promise<void> {
+    this.workspace.windowId = await this.host.windowId();
+    await this.plugins.activateAll();
+    this.toolbar.refresh();
+    this.host.setTitle(APP_NAME);
+    this.host.ready();
+  }
+
+  /**
+   * Opens a file in a new tab, or switches to it if that file is already open.
+   * `state` restores the page/zoom/password of a tab moved from elsewhere.
+   */
+  async openFile(file: OpenedFile, state: Partial<TabPayload> = {}, target?: DropTarget): Promise<Tab | undefined> {
+    const existing = file.path ? this.workspace.findTab((tab) => tab.path === file.path) : undefined;
+    if (existing && !target) {
+      this.workspace.activate(existing);
+      return existing;
+    }
+    try {
+      let group = target?.group;
+      if (target?.split) group = this.workspace.addGroup(this.workspace.groups.indexOf(target.group) + (target.split === "right" ? 1 : 0));
+      return await this.workspace.open(
+        { name: file.name, path: file.path, data: file.data, password: state.password },
+        { group, index: target?.split ? 0 : target?.index, page: state.page, zoom: state.zoom as ZoomValue | undefined },
+      );
+    } catch (error) {
+      if (error instanceof OpenCancelledError) return undefined;
+      console.error(error);
+      this.overlays.toast(`Could not open “${file.name}”: ${(error as Error).message}`, "error", 6000);
+      return undefined;
+    }
+  }
+
+  /** Gives one of this window's tabs to another window, then closes it here. */
+  private async handOver(tabId: string): Promise<TabPayload | null> {
+    const tab = this.workspace.findTab((t) => t.id === tabId);
+    if (!tab?.viewer.document) return null;
+    const payload = await this.workspace.snapshot(tab);
+    this.workspace.close(tab);
+    // A window emptied by dragging its last tab elsewhere goes away, like in a browser.
+    // Deferred so the payload reply reaches the main process before the window closes.
+    if (!this.workspace.tabs.length) setTimeout(() => this.host.closeWindow(), 250);
+    return payload;
+  }
+
+  /** Moves a tab into a new window of its own. */
+  async moveToNewWindow(tab: Tab, at?: { x: number; y: number }): Promise<void> {
+    if (!tab.viewer.document) return;
+    const payload = await this.workspace.snapshot(tab);
+    await this.host.detachTab(payload, at);
+    this.workspace.close(tab);
+    if (!this.workspace.tabs.length) this.host.closeWindow();
+  }
+
+  private wireWorkspace(): void {
+    const forwarded: (keyof ViewerEvents)[] = ["document:loading", "document:loaded", "document:error", "document:closed", "page:changed", "zoom:changed"];
+
+    this.disposables.add(
+      this.workspace.events.on("active:changed", ({ tab }) => {
+        this.activeViewerSubscriptions.dispose();
+        if (tab) {
+          for (const name of forwarded) {
+            this.activeViewerSubscriptions.add(tab.viewer.events.on(name, (payload) => this.events.emit(name, payload as never)));
+          }
+          this.activeViewerSubscriptions.add(tab.viewer.events.on("document:loaded", () => this.updateTitle()));
+        }
+        this.events.emit("viewer:changed", { viewer: tab?.viewer ?? null });
+        this.updateTitle();
+        this.toolbar.refresh();
+      }),
+    );
+    this.disposables.add(
+      this.workspace.events.on("tabs:changed", () => {
+        const empty = this.workspace.tabs.length === 0;
+        this.welcome.hidden = !empty;
+        document.body.classList.toggle("has-tabs", !empty);
+        document.body.classList.toggle("has-groups", this.workspace.groups.length > 1);
+        this.toolbar.refresh();
+      }),
+    );
+    this.disposables.add(this.sidebar.events.on("toggled", (payload) => this.events.emit("sidebar:toggled", payload)));
+
+    this.disposables.add(
+      this.workspace.events.on("tab:foreign-drop", async ({ data, target }) => {
+        const payload = await this.host.requestTab(data.windowId, data.tabId);
+        if (payload) await this.openFile(payload, payload, target);
+      }),
+    );
+    this.disposables.add(this.workspace.events.on("tab:dragged-out", ({ tab, at }) => void this.moveToNewWindow(tab, at)));
+    this.disposables.add(this.workspace.events.on("tab:context-menu", ({ tab, x, y }) => this.showTabMenu(tab, x, y)));
+  }
+
+  private updateTitle(): void {
+    const tab = this.workspace.activeTab;
+    this.host.setTitle(tab ? `${tab.title} — ${APP_NAME}` : APP_NAME);
+  }
+
+  private showTabMenu(tab: Tab, x: number, y: number): void {
+    const { workspace } = this;
+    const others = workspace.tabs.filter((t) => t !== tab);
+    const otherGroup = workspace.groups.find((g) => g !== tab.group);
+    this.overlays.contextMenu(x, y, [
+      { label: "Close", run: () => workspace.close(tab) },
+      { label: "Close Others", disabled: !others.length, run: () => others.forEach((t) => workspace.close(t)) },
+      "separator",
+      { label: "Split Right", disabled: tab.group.tabs.length < 2, run: () => workspace.split(tab, "right") },
+      { label: "Move to Other Side", disabled: !otherGroup, run: () => otherGroup && workspace.move(tab, otherGroup, otherGroup.tabs.length) },
+      ...(this.host.supportsWindows ? [{ label: "Move to New Window", run: () => void this.moveToNewWindow(tab) }] : []),
+    ]);
+  }
+
+  private registerCoreCommands(): void {
+    const { workspace } = this;
+    const hasTab = () => !!workspace.activeTab;
+    const cycle = (step: number) => {
+      const tabs = workspace.tabs;
+      const active = workspace.activeTab;
+      if (!active || tabs.length < 2) return;
+      workspace.activate(tabs[(tabs.indexOf(active) + step + tabs.length) % tabs.length]);
+    };
+
+    this.commands.register({
+      id: "file.open",
+      title: "Open…",
+      keybindings: ["Mod+O"],
+      run: async () => {
+        for (const file of await this.host.openFileDialog()) await this.openFile(file);
+      },
+    });
+    this.commands.register({ id: "file.close", title: "Close Tab", keybindings: ["Mod+W", "Mod+F4"], isEnabled: hasTab, run: () => workspace.close(workspace.activeTab!) });
+    this.commands.register({ id: "tab.next", title: "Next Tab", keybindings: ["Ctrl+Tab", "Ctrl+PageDown"], allowInInput: true, isEnabled: hasTab, run: () => cycle(1) });
+    this.commands.register({ id: "tab.previous", title: "Previous Tab", keybindings: ["Shift+Ctrl+Tab", "Ctrl+PageUp"], allowInInput: true, isEnabled: hasTab, run: () => cycle(-1) });
+    this.commands.register({
+      id: "view.splitRight",
+      title: "Split Right",
+      keybindings: ["Mod+\\"],
+      isEnabled: () => (workspace.activeTab?.group.tabs.length ?? 0) > 1,
+      run: () => void workspace.split(workspace.activeTab!, "right"),
+    });
+    this.commands.register({ id: "view.joinGroups", title: "Join Side-by-Side Views", isEnabled: () => workspace.groups.length > 1, run: () => workspace.joinGroups() });
+    this.commands.register({
+      id: "tab.moveToNewWindow",
+      title: "Move Tab to New Window",
+      keybindings: ["Shift+Mod+M"],
+      isEnabled: () => this.host.supportsWindows && hasTab(),
+      run: () => this.moveToNewWindow(workspace.activeTab!),
+    });
+    this.commands.register({
+      id: "view.toggleSidebar",
+      title: "Toggle Sidebar",
+      keybindings: ["F4"],
+      allowInInput: true,
+      run: () => this.sidebar.toggle(),
+    });
+  }
+
+  private setupDragAndDrop(root: HTMLElement): void {
+    let depth = 0;
+    const isFileDrag = (event: DragEvent) => !!event.dataTransfer?.types.includes("Files");
+    root.addEventListener("dragenter", (event) => {
+      if (!isFileDrag(event)) return;
+      depth++;
+      root.classList.add("drag-over");
+    });
+    root.addEventListener("dragleave", (event) => {
+      if (!isFileDrag(event)) return;
+      if (--depth <= 0) {
+        depth = 0;
+        root.classList.remove("drag-over");
+      }
+    });
+    root.addEventListener("dragover", (event) => {
+      if (isFileDrag(event)) event.preventDefault();
+    });
+    root.addEventListener("drop", async (event) => {
+      if (!isFileDrag(event)) return;
+      event.preventDefault();
+      depth = 0;
+      root.classList.remove("drag-over");
+      const files = [...(event.dataTransfer?.files ?? [])].filter((f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name));
+      for (const file of files) await this.openFile({ name: file.name, data: new Uint8Array(await file.arrayBuffer()) });
+    });
+  }
+}

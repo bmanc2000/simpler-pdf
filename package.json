@@ -1,0 +1,31 @@
+{
+  "name": "simpler-pdf",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Simpler PDF: a small, fast PDF reader (Tauri 2 + Rust) with printing and an Ask AI panel.",
+  "scripts": {
+    "postinstall": "node scripts/copy-pdfjs-assets.mjs",
+    "dev:web": "vite",
+    "dev": "tauri dev",
+    "build:web": "npm run typecheck && vite build",
+    "build": "tauri build",
+    "typecheck": "tsc --noEmit -p tsconfig.json",
+    "test": "vitest run",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "fixtures": "python3 tests/fixtures/generate.py",
+    "tauri": "tauri"
+  },
+  "dependencies": {
+    "@tauri-apps/api": "^2.12.5"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.12.6",
+    "@types/node": "^26.6.11",
+    "pdfjs-dist": "^6.4.299",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.5",
+    "vitest": "^5.0.5"
+  },
+  "homepage": "https://github.com/bmanc2000/simpler-pdf"
+}

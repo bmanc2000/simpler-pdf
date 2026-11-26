@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-electron/
+release/
+public/pdfjs/
+*.log
+.DS_Store
+tests/e2e/artifacts/
+
+# Tauri
+src-tauri/target/
+src-tauri/gen/schemas/
