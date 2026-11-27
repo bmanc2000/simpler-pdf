@@ -111,6 +111,9 @@ pub fn create_window(app: &AppHandle, at: Option<ScreenPoint>, size: Option<(f64
     if let Some(dir) = data_dir_override() {
         builder = builder.data_directory(dir.join("webview"));
     }
+    if let Some(extra) = std::env::var("WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS").ok().filter(|args| !args.trim().is_empty()) {
+        builder = builder.additional_browser_args(&browser_args(&extra));
+    }
     if let Some(at) = at {
         // A torn-off tab's window appears under the cursor, holding it by the tab strip.
         builder = builder.position(at.x - 120.0, at.y - 60.0);
@@ -134,6 +137,29 @@ pub fn create_window(app: &AppHandle, at: Option<ScreenPoint>, size: Option<(f64
         _ => {}
     });
     Ok(window)
+}
+
+/// wry's default WebView2 arguments plus `extra` (WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS).
+/// Some WebView2 runtimes (157 on GitHub's Windows runners) drop that variable when the
+/// app passes arguments of its own, which loses msedgedriver's --remote-debugging-port
+/// and breaks WebDriver; so the app passes them itself. --disable-features lists merge,
+/// as only one such switch takes effect.
+fn browser_args(extra: &str) -> String {
+    let mut features = vec!["msWebOOUI", "msPdfOOUI", "msSmartScreenProtection"];
+    let mut rest = vec!["--autoplay-policy=no-user-gesture-required"];
+    for arg in extra.split_whitespace() {
+        match arg.strip_prefix("--disable-features=") {
+            Some(list) => {
+                for feature in list.split(',').filter(|f| !f.is_empty()) {
+                    if !features.contains(&feature) {
+                        features.push(feature);
+                    }
+                }
+            }
+            None => rest.push(arg),
+        }
+    }
+    format!("--disable-features={} {}", features.join(","), rest.join(" "))
 }
 
 fn open_external(app: &AppHandle, url: &str) {
@@ -365,4 +391,22 @@ pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
     }
     open_external(&app, &url);
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::browser_args;
+
+    #[test]
+    fn browser_args_keep_the_defaults_and_merge_disabled_features() {
+        assert_eq!(
+            browser_args("--enable-automation --disable-features=IgnoreDuplicateNavs,Prewarm,msPdfOOUI  --remote-debugging-port=0"),
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,IgnoreDuplicateNavs,Prewarm \
+             --autoplay-policy=no-user-gesture-required --enable-automation --remote-debugging-port=0"
+        );
+        assert_eq!(
+            browser_args(" "),
+            "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection --autoplay-policy=no-user-gesture-required"
+        );
+    }
 }

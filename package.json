@@ -4,6 +4,9 @@
   "private": true,
   "type": "module",
   "description": "Simpler PDF: a small, fast PDF reader (Tauri 2 + Rust) with printing and an Ask AI panel.",
+  "engines": {
+    "node": ">=26"
+  },
   "scripts": {
     "postinstall": "node scripts/copy-pdfjs-assets.mjs",
     "dev:web": "vite",
@@ -29,11 +32,18 @@
     "@wdio/mocha-framework": "^10.2.0",
     "@wdio/spec-reporter": "^10.2.0",
     "edgedriver": "^8.0.0",
-    "pdfjs-dist": "^6.4.299",
+    "pdfjs-dist": "^6.5.438",
     "typescript": "^7.0.2",
-    "vite": "^8.3.5",
-    "vitest": "^5.0.5",
+    "vite": "^8.4.0",
+    "vitest": "^5.1.2",
     "webdriverio": "^10.2.0"
+  },
+  "overrides": {
+    "mocha": {
+      "glob": "^14.0.6",
+      "minimatch": "^11.0.9"
+    },
+    "readdir-glob": "^4.0.0"
   },
   "homepage": "https://github.com/bmanc2000/simpler-pdf"
 }

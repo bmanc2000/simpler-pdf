@@ -105,7 +105,7 @@ Use the bar's **Make default** button or *File → Make Default PDF Viewer…*:
 
 ### Requirements
 
-- Node.js 22.13 or newer
+- Node.js 26 or newer (`.nvmrc`)
 - Rust (stable; the crate uses edition 2024)
 - **Windows:** the WebView2 runtime (preinstalled on Windows 10/11) and the
   Visual Studio C++ build tools
@@ -261,3 +261,8 @@ tabs, printing, default viewer, Ask AI), so it cannot read arbitrary files. AI
 requests are made by the backend, so the renderer's CSP still allows no
 network access, and API keys never reach it. Links in documents open in the
 system browser.
+
+Dependencies are checked in CI (the `security` job): `npm audit --audit-level=moderate`
+and `cargo deny check` (advisories, licenses and crate sources, configured in
+`src-tauri/deny.toml`; any ignored advisory says why). Dependabot proposes weekly
+updates for npm, Cargo and the GitHub Actions, which are pinned to commit SHAs.
