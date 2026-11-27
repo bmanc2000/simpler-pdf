@@ -65,7 +65,10 @@ async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) 
 
 /// Called once at startup.
 pub fn setup(app: &AppHandle) -> Result<(), Box<dyn std::error::Error>> {
-    let data_dir = app.path().app_data_dir()?;
+    let data_dir = match crate::files::data_dir_override() {
+        Some(dir) => dir,
+        None => app.path().app_data_dir()?,
+    };
     app.manage(AiState::new(data_dir, Box::new(OsKeyring)));
     Ok(())
 }

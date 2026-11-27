@@ -6,7 +6,7 @@
 
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -61,12 +61,35 @@ pub fn pdf_paths_from_args<I: IntoIterator<Item = String>>(args: I, cwd: &Path) 
             None if arg.contains("://") => continue,
             None => PathBuf::from(&arg),
         };
-        let full = if candidate.is_absolute() { candidate } else { cwd.join(candidate) };
+        let full = normalize(&if candidate.is_absolute() { candidate } else { cwd.join(candidate) });
         if full.is_file() {
             paths.push(full);
         }
     }
     paths
+}
+
+/// Resolves "." and ".." and unifies separators without touching the disk (like
+/// Node's path.resolve), so differently spelled paths to one file (e.g.
+/// "docs\a.pdf" and "C:/x/docs/./a.pdf") become one tab, not two.
+fn normalize(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                out.pop();
+            }
+            other => out.push(other),
+        }
+    }
+    out
+}
+
+/// The app's data folder. SIMPLER_PDF_DATA_DIR overrides it (settings and web
+/// storage), so the end-to-end tests never read or change the user's.
+pub fn data_dir_override() -> Option<PathBuf> {
+    std::env::var_os("SIMPLER_PDF_DATA_DIR").filter(|dir| !dir.is_empty()).map(PathBuf::from)
 }
 
 fn file_url_to_path(arg: &str) -> Option<PathBuf> {
@@ -110,6 +133,22 @@ mod tests {
         );
         assert_eq!(found.len(), 2);
         assert!(found.iter().all(|p| p.ends_with("a b.pdf")));
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn differently_spelled_paths_to_one_file_are_equal() {
+        let dir = std::env::temp_dir().join(format!("simpler-pdf-spelling-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("sub")).unwrap();
+        std::fs::write(dir.join("a.pdf"), b"%PDF").unwrap();
+        let absolute = dir.join("a.pdf").to_string_lossy().into_owned();
+        let mut args = vec!["a.pdf".to_string(), "./a.pdf".into(), "sub/../a.pdf".into(), absolute.clone()];
+        if cfg!(windows) {
+            args.push(absolute.replace('\\', "/"));
+        }
+        let found = pdf_paths_from_args(args.clone(), &dir);
+        assert_eq!(found.len(), args.len());
+        assert!(found.iter().all(|p| p == &dir.join("a.pdf")), "{found:?}");
         std::fs::remove_dir_all(&dir).ok();
     }
 }
