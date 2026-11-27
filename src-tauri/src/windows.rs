@@ -15,6 +15,9 @@ use tokio::sync::oneshot;
 
 pub const TITLE: &str = "Simpler PDF";
 
+/// A tab another window handed over (None if it declined).
+type HandOver = Option<(TabMeta, Vec<u8>)>;
+
 /// Something to send once a window's renderer has loaded.
 type Pending = Box<dyn FnOnce(&AppHandle, &str) + Send>;
 
@@ -30,7 +33,7 @@ pub struct Windows {
     state: Mutex<HashMap<String, WindowState>>,
     last_focused: Mutex<Option<String>>,
     next_request: AtomicU64,
-    hand_overs: Mutex<HashMap<u64, oneshot::Sender<Option<(TabMeta, Vec<u8>)>>>>,
+    hand_overs: Mutex<HashMap<u64, oneshot::Sender<HandOver>>>,
     /// Serialises file opening, so tabs appear in the order files were given.
     open_lock: tokio::sync::Mutex<()>,
 }

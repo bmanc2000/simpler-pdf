@@ -22,7 +22,7 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(Staging::default())
         .manage(Windows::default())
-        .menu(|app| menu::build(app))
+        .menu(menu::build)
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .setup(|app| {
             ai::setup(app.handle())?;

@@ -29,7 +29,7 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
             &item(app, "&Print…", "file.print", "Ctrl+P")?,
             &sep()?,
             &item(app, "&Close Tab", "file.close", "Ctrl+W")?,
-            &item(app, "Make Default &PDF Viewer…", "app.makeDefaultViewer", "")?,
+            &item(app, "Make &Default PDF Viewer…", "app.makeDefaultViewer", "")?,
             &sep()?,
             &PredefinedMenuItem::quit(app, Some("E&xit"))?,
         ],
