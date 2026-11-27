@@ -56,7 +56,9 @@ export async function preparePrint(pdf: PDFDocumentProxy, container: HTMLElement
     const { width, height } = layout.paper;
     style.textContent = [
       `@page { size: ${pt(width)} ${pt(height)}; margin: 0; }`,
-      `#${container.id} > .print-sheet { width: ${pt(width)}; height: ${pt(height)}; }`,
+      // Whole CSS pixels tall: WebKitGTK paginates at whole pixels, so a sheet a fraction of a pixel
+      // taller than the paper (A4 is 1122.5px) would spill onto an extra, blank page.
+      `#${container.id} > .print-sheet { width: ${pt(width)}; height: ${Math.floor((height * 4) / 3)}px; }`,
     ].join("\n");
     document.head.append(style);
 
