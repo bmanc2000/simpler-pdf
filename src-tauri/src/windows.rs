@@ -1,7 +1,7 @@
 //! App windows: creation, the "ready" handshake, delivering files and menu
 //! commands, and moving tabs between windows.
 
-use crate::files::{StagedFile, Staging, read_and_stage};
+use crate::files::{StagedFile, Staging, data_dir_override, read_and_stage};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::collections::HashMap;
@@ -108,6 +108,9 @@ pub fn create_window(app: &AppHandle, at: Option<ScreenPoint>, size: Option<(f64
         }
         tauri::webview::NewWindowResponse::Deny
     });
+    if let Some(dir) = data_dir_override() {
+        builder = builder.data_directory(dir.join("webview"));
+    }
     if let Some(at) = at {
         // A torn-off tab's window appears under the cursor, holding it by the tab strip.
         builder = builder.position(at.x - 120.0, at.y - 60.0);
@@ -294,9 +297,11 @@ struct DetachMeta {
     at: Option<ScreenPoint>,
 }
 
-/// Raw body: the tab's bytes. Opens the tab in a new window.
+/// Raw body: the tab's bytes. Opens the tab in a new window. Async, because
+/// building a window inside a synchronous command deadlocks on Windows (WebView2
+/// needs the event loop that the command would be blocking).
 #[tauri::command]
-pub fn detach_tab(app: AppHandle, window: WebviewWindow, request: Request<'_>) -> Result<(), String> {
+pub async fn detach_tab(app: AppHandle, window: WebviewWindow, request: Request<'_>) -> Result<(), String> {
     let (meta, bytes): (DetachMeta, Vec<u8>) = raw_request(&request)?;
     let size = window
         .inner_size()
