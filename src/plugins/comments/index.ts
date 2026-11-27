@@ -440,7 +440,6 @@ export const commentsPlugin: Plugin = {
       }),
     );
     subscriptions.add(events.on("document:loaded", () => (void refresh(), toolbar.refresh())));
-    subscriptions.add(events.on("document:closed", () => void refresh()));
     subscriptions.add(events.on("document:modified", () => renderHeader()));
     subscriptions.add(
       events.on("viewer:changed", () => {

@@ -127,7 +127,14 @@ describe("comments", () => {
       return !!card;
     }, [], "the comment's Delete button");
     await $('[data-choice="delete"]').click();
-    await waitFor(() => ![...document.querySelectorAll(".comment-text")].some((e) => e.textContent === "Move this box"), [], "the comment to go");
+    await waitFor(
+      () =>
+        document.querySelector(".tab.active.tab-modified") &&
+        document.querySelectorAll(".comment-card").length > 0 &&
+        ![...document.querySelectorAll(".comment-text")].some((e) => e.textContent === "Move this box"),
+      [],
+      "the comment to go",
+    );
     assert.equal(await count(".comment-reply-text"), 0);
 
     await command("file.close");
