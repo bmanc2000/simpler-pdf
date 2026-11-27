@@ -55,6 +55,9 @@ pub struct TabMeta {
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    /// The bytes hold unsaved changes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub modified: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub page: Option<u32>,
     /// A preset name such as "page-width", or a numeric scale.

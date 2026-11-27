@@ -1,3 +1,4 @@
+import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { AiBridge } from "../shared/ai/types";
@@ -5,7 +6,7 @@ import type { Disposable } from "../core/disposable";
 import { toDisposable } from "../core/disposable";
 import { createTauriAiBridge } from "./tauri-ai";
 import { invokeRaw } from "./tauri-ipc";
-import type { DefaultViewerStatus, Host, OpenedFile, PrinterInfo, PrintJobOptions, ScreenPoint, TabPayload } from "./types";
+import type { CommentEdit, DefaultViewerStatus, Host, OpenedFile, PrinterInfo, PrintJobOptions, SavedFile, ScreenPoint, TabPayload } from "./types";
 
 /** A file whose bytes wait in the backend's staging store (see src-tauri/src/files.rs). */
 interface StagedFile {
@@ -127,5 +128,28 @@ export class TauriHost implements Host {
 
   makeDefaultViewer(): Promise<DefaultViewerStatus> {
     return invoke<DefaultViewerStatus>("make_default_viewer");
+  }
+
+  async annotate(data: Uint8Array, edits: CommentEdit[]): Promise<Uint8Array> {
+    return new Uint8Array(await invokeRaw<ArrayBuffer>("annotate_pdf", { edits }, data));
+  }
+
+  async saveFile(path: string, data: Uint8Array): Promise<void> {
+    await invokeRaw("save_pdf", { path }, data);
+  }
+
+  saveFileAs(name: string, data: Uint8Array, path?: string): Promise<SavedFile | null> {
+    return invokeRaw<SavedFile | null>("save_pdf_as", { name, path: path ?? null }, data);
+  }
+
+  onCloseRequested(guard: () => Promise<boolean>): Disposable {
+    const unlisten = this.current.onCloseRequested(async (event) => {
+      if (!(await guard())) event.preventDefault();
+    });
+    return toDisposable(() => void unlisten.then((stop) => stop()));
+  }
+
+  appVersion(): Promise<string> {
+    return getVersion();
   }
 }

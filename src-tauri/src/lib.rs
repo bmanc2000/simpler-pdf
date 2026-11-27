@@ -1,8 +1,10 @@
 mod ai;
+mod annotate;
 mod default_app;
 mod files;
 mod menu;
 mod print;
+mod saving;
 mod windows;
 
 use files::{Staging, pdf_paths_from_args};
@@ -44,6 +46,9 @@ pub fn run() {
             windows::request_tab,
             windows::tab_handed_over,
             windows::open_external_url,
+            saving::annotate_pdf,
+            saving::save_pdf,
+            saving::save_pdf_as,
             print::get_printers,
             print::print,
             default_app::default_viewer_status,

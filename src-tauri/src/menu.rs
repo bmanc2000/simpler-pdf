@@ -3,10 +3,12 @@
 
 use crate::windows::send_command;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::{AppHandle, Runtime};
+use tauri::{AppHandle, Manager, Runtime};
 
 /// Menu item id prefix for items that run a renderer command.
 const COMMAND: &str = "cmd:";
+/// Handled here, not by a renderer.
+const QUIT: &str = "app.quit";
 
 fn label(text: &str, shortcut: &str) -> String {
     // Windows menus right-align text after a tab: the shortcut is shown but not registered.
@@ -25,13 +27,16 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         &[
             &item(app, "&Open…", "file.open", "Ctrl+O")?,
+            &item(app, "&Save", "file.save", "Ctrl+S")?,
+            &item(app, "Save &As…", "file.saveAs", "Ctrl+Shift+S")?,
             &sep()?,
             &item(app, "&Print…", "file.print", "Ctrl+P")?,
             &sep()?,
             &item(app, "&Close Tab", "file.close", "Ctrl+W")?,
             &item(app, "Make &Default PDF Viewer…", "app.makeDefaultViewer", "")?,
             &sep()?,
-            &PredefinedMenuItem::quit(app, Some("E&xit"))?,
+            // Not the predefined Quit: closing each window lets it offer to save changes first.
+            &item(app, "E&xit", QUIT, "")?,
         ],
     )?;
     let edit = Submenu::with_items(
@@ -81,11 +86,19 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         &[&item(app, "Move Tab to &New Window", "tab.moveToNewWindow", "Ctrl+Shift+M")?, &sep()?, &PredefinedMenuItem::minimize(app, None)?],
     )?;
-    Menu::with_items(app, &[&file, &edit, &view, &go, &window])
+    let help = Submenu::with_items(app, "&Help", true, &[&item(app, "Check for &Updates…", "app.checkForUpdates", "")?])?;
+    Menu::with_items(app, &[&file, &edit, &view, &go, &window, &help])
 }
 
 pub fn on_event(app: &AppHandle, id: &str) {
-    if let Some(command) = id.strip_prefix(COMMAND) {
-        send_command(app, command);
+    match id.strip_prefix(COMMAND) {
+        Some(QUIT) => {
+            // The app exits once the last window has closed.
+            for window in app.webview_windows().into_values() {
+                let _ = window.close();
+            }
+        }
+        Some(command) => send_command(app, command),
+        None => {}
     }
 }

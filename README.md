@@ -41,6 +41,14 @@ the time.
   standard encryption (RC4, AES-128, AES-256) and passwords containing
   non-ASCII characters. Either the user or the owner password works. A wrong
   password lets you try again, and cancelling leaves the app ready for the next file.
+- **Comments and review.** Select text and click *Comment* (or `Shift+Mod+H`),
+  or draw a **rectangle** or a **freehand area** with the toolbar tools, then
+  type your comment. The *Comments* panel lists every comment as a thread:
+  **reply** to one, or delete it. Comments are saved into the PDF itself
+  (*File → Save*, `Mod+S`, or *Save As…*) as standard PDF annotations, so the
+  file can go back and forth between reviewers: replies made in Acrobat or
+  other PDF apps show up in the same threads, and theirs show ours. See
+  [Comments](#comments).
 - **Find** (`Ctrl/⌘+F`) highlights every match. **Drag and drop** a PDF anywhere on the window to
   open it, or use *Open With* / the command line.
 - **Ask AI about the document.** The ✦ toolbar button (or `Shift+Mod+A`) opens
@@ -74,6 +82,12 @@ the file association and registration too.
 Silent install: `"Simpler PDF_<version>_x64-setup.exe" /S` (add `/NS` to skip
 the shortcuts).
 
+**Updating:** download the new version's installer and run it. It replaces the
+installed version in place (same folder, one entry under *Installed apps*),
+closing Simpler PDF first if it's running, and keeps your settings, AI keys
+and default-viewer choice. *Help → Check for Updates…* shows your version and
+opens the Releases page.
+
 The builds aren't code-signed yet, so Windows SmartScreen will warn you the
 first time. Click **More info → Run anyway**. Simpler PDF uses the WebView2
 runtime that ships with Windows 10/11; the installer fetches it if it's missing.
@@ -84,7 +98,7 @@ runtime that ships with Windows 10/11; the installer fetches it if it's missing.
 icon, and declares it a viewer for `application/pdf`.
 
 ```bash
-sudo apt install ./simpler-pdf_<version>_amd64.deb   # apt pulls in WebKitGTK 4.1 and GTK 3
+sudo apt install ./simpler-pdf_<version>_amd64.deb   # apt pulls in WebKitGTK 4.1 and GTK 3; also upgrades an older version
 simpler-pdf some-file.pdf                             # or launch "Simpler PDF" from the app grid
 sudo apt remove simpler-pdf                           # uninstall
 ```
@@ -155,6 +169,31 @@ on a GitHub Release. CI (`.github/workflows/ci.yml`) type-checks and runs the
 TypeScript and Rust tests, clippy, a build and the end-to-end UI tests on
 Windows and Ubuntu for every push and pull request. Neither workflow uploads Actions artifacts.
 
+## Comments
+
+| To | Do |
+| --- | --- |
+| Comment on text | Select it, then click the *Comment* button that appears (or the highlighter in the toolbar, or `Shift+Mod+H`) |
+| Comment on an area | Click the rectangle or freehand tool, then drag on the page (`Esc` cancels) |
+| Reply | *Reply* under the comment in the *Comments* panel |
+| Delete | *Delete* under the comment or reply (a comment's replies go with it) |
+| Keep them | *File → Save* (`Mod+S`) or *Save As…* (`Shift+Mod+S`) |
+
+The first time, Simpler PDF asks for the name to put on your comments
+(*Change* at the top of the panel). New comments, replies and deletions show
+at once and mark the tab with a dot until you save; closing a tab or the
+window with unsaved comments asks whether to save them.
+
+Saving appends the changes to the end of the file (an *incremental update*, as
+Acrobat does), so the original content and any digital signatures are left
+untouched. Comments are standard annotations: text comments are highlights,
+rectangles are *Square* annotations, freehand areas are *Ink* annotations, and
+replies are notes that point at the comment they answer (`/IRT`), which is how
+Acrobat, Foxit, PDF-XChange, Preview and Edge thread replies too.
+
+Comments can't be added to encrypted (password-protected or
+permission-restricted) PDFs yet.
+
 ## Ask AI setup
 
 Open the panel and click the gear for its settings. Any of these works, and you
@@ -191,6 +230,8 @@ can use several at once:
 | Action | Shortcut |
 | --- | --- |
 | Open | `Mod+O` |
+| Save / Save As | `Mod+S` / `Shift+Mod+S` |
+| Comment on selected text | `Shift+Mod+H` |
 | Print | `Mod+P` |
 | Find / next / previous | `Mod+F` / `Enter` or `F3` / `Shift+Enter` or `Shift+F3` |
 | Toggle sidebar | `F4` |
@@ -215,6 +256,10 @@ npm run fixtures     # regenerate tests/fixtures/*.pdf (needs Python + reportlab
 npm run test:e2e     # builds the debug app and runs the UI tests (WebdriverIO + tauri-driver)
 ```
 
+CI also checks that a new version installs over the latest release
+(`tests/installer/`): the Windows installer must replace it in place and close
+a running copy, and the `.deb` must upgrade the package.
+
 The UI tests need `cargo install tauri-driver --locked`; on Linux also
 `webkit2gtk-driver` and `xvfb` (run `dbus-run-session -- xvfb-run -a npm run test:e2e`
 when headless). On Windows the suite downloads the msedgedriver matching the
@@ -231,6 +276,8 @@ src-tauri/           Rust backend (Tauri 2)
   src/lib.rs         app setup, plugins and the command list
   src/windows.rs     windows, tabs moving between windows, file opening
   src/files.rs       staging file bytes for the renderer
+  src/annotate.rs    comments: writing annotations into a PDF as an incremental update
+  src/saving.rs      Save / Save As
   src/menu.rs        the native menu (items run renderer commands)
   src/print.rs       printers and printing
   src/default_app.rs default PDF viewer status and change
@@ -249,6 +296,7 @@ src/                 Renderer (runs in the Tauri web view or a plain browser)
   shared/ai/         Ask AI types shared with the backend's JSON
 tests/unit           Vitest unit tests
 tests/e2e            WebdriverIO end-to-end tests (wdio.conf.mjs, specs/)
+tests/installer      upgrade checks for the Windows installer and the .deb (run in CI)
 docs/                Plugin guide
 ```
 
@@ -257,7 +305,9 @@ docs/                Plugin guide
 The renderer has no direct file system or network access and runs behind a
 strict Content-Security-Policy. It reaches the backend only through the Tauri
 commands registered in `src-tauri/src/lib.rs` (open file dialog, windows and
-tabs, printing, default viewer, Ask AI), so it cannot read arbitrary files. AI
+tabs, printing, default viewer, Ask AI, comments and saving), so it cannot read
+arbitrary files. Save can only overwrite files the app opened, or a file the
+user picked in the *Save As* dialog. AI
 requests are made by the backend, so the renderer's CSP still allows no
 network access, and API keys never reach it. Links in documents open in the
 system browser.

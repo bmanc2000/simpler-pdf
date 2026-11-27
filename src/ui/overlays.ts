@@ -22,9 +22,24 @@ export class Overlays {
   }
 
   /** Resolves with the entered text, or null if the dialog was cancelled. */
-  prompt(options: { title: string; message?: string; type?: "text" | "password"; confirmLabel?: string }): Promise<string | null> {
+  prompt(options: {
+    title: string;
+    message?: string;
+    type?: "text" | "password";
+    confirmLabel?: string;
+    /** A multi-line text box; Ctrl/Cmd+Enter confirms. */
+    multiline?: boolean;
+    value?: string;
+    placeholder?: string;
+    /** Keep the confirm button disabled while the text is blank. */
+    required?: boolean;
+  }): Promise<string | null> {
     return new Promise((resolve) => {
-      const input = h("input", { type: options.type ?? "text", class: "modal-input", autocomplete: "off" });
+      const input: HTMLInputElement | HTMLTextAreaElement = options.multiline
+        ? h("textarea", { class: "modal-input modal-textarea", rows: 5 })
+        : h("input", { type: options.type ?? "text", class: "modal-input", autocomplete: "off" });
+      input.value = options.value ?? "";
+      if (options.placeholder) input.placeholder = options.placeholder;
       const cancel = h("button", { type: "button", class: "button" }, "Cancel");
       const confirm = h("button", { type: "submit", class: "button button-primary" }, options.confirmLabel ?? "OK");
       const form = h(
@@ -40,9 +55,18 @@ export class Overlays {
         backdrop.remove();
         resolve(value);
       };
+      const blank = () => !!options.required && !input.value.trim();
+      confirm.disabled = blank();
+      input.addEventListener("input", () => (confirm.disabled = blank()));
+      (input as HTMLElement).addEventListener("keydown", (event) => {
+        if (options.multiline && event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          form.requestSubmit();
+        }
+      });
       form.addEventListener("submit", (event) => {
         event.preventDefault();
-        finish(input.value);
+        if (!blank()) finish(input.value);
       });
       cancel.addEventListener("click", () => finish(null));
       backdrop.addEventListener("keydown", (event) => {
@@ -50,6 +74,38 @@ export class Overlays {
       });
       this.root.append(backdrop);
       input.focus();
+    });
+  }
+
+  /**
+   * A modal question with buttons; resolves to the chosen button's id, or
+   * `cancelId` when dismissed with Escape. The first primary choice has focus.
+   */
+  choose(options: { title: string; message?: string; choices: { id: string; label: string; primary?: boolean; danger?: boolean }[]; cancelId: string }): Promise<string> {
+    return new Promise((resolve) => {
+      const buttons = options.choices.map((choice) => {
+        const kind = choice.danger ? " button-danger" : choice.primary ? " button-primary" : "";
+        const button = h("button", { type: "button", class: `button${kind}`, "data-choice": choice.id }, choice.label);
+        button.addEventListener("click", () => finish(choice.id));
+        return button;
+      });
+      const dialog = h(
+        "div",
+        { class: "modal", role: "alertdialog", "aria-modal": "true" },
+        h("h2", { class: "modal-title" }, options.title),
+        options.message ? h("p", { class: "modal-message" }, options.message) : null,
+        h("div", { class: "modal-actions" }, ...buttons),
+      );
+      const backdrop = h("div", { class: "modal-backdrop" }, dialog);
+      const finish = (id: string) => {
+        backdrop.remove();
+        resolve(id);
+      };
+      backdrop.addEventListener("keydown", (event) => {
+        if (event.key === "Escape") finish(options.cancelId);
+      });
+      this.root.append(backdrop);
+      (buttons[options.choices.findIndex((c) => c.primary)] ?? buttons[0])?.focus();
     });
   }
 

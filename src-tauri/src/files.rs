@@ -5,7 +5,7 @@
 //! `take_staged` (an ArrayBuffer, no base64). Each staged entry is taken once.
 
 use serde::Serialize;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,6 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub struct Staging {
     next: AtomicU64,
     items: Mutex<HashMap<u64, Vec<u8>>>,
+    /// Files the app read or the user saved to: the only ones Save may overwrite.
+    known: Mutex<HashSet<PathBuf>>,
 }
 
 impl Staging {
@@ -25,6 +27,14 @@ impl Staging {
 
     pub fn take(&self, id: u64) -> Option<Vec<u8>> {
         self.items.lock().unwrap().remove(&id)
+    }
+
+    pub fn remember(&self, path: &Path) {
+        self.known.lock().unwrap().insert(path.to_path_buf());
+    }
+
+    pub fn is_known(&self, path: &Path) -> bool {
+        self.known.lock().unwrap().contains(path)
     }
 }
 
@@ -40,6 +50,7 @@ pub struct StagedFile {
 
 pub fn read_and_stage(staging: &Staging, path: &Path) -> std::io::Result<StagedFile> {
     let bytes = std::fs::read(path)?;
+    staging.remember(path);
     Ok(StagedFile {
         stage_id: staging.stage(bytes),
         name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.pdf".into()),

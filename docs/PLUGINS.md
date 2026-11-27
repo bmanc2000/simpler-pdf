@@ -38,9 +38,9 @@ runtime plugins loaded after startup, call
 | `commands` | `register({ id, title, run, isEnabled?, keybindings? })`. Commands drive toolbar buttons, keyboard shortcuts and the native menu. |
 | `toolbar` | `addButton({ id, section, order, icon, command })` or `add({ id, section, order, element })` for custom controls. Sections are `start`, `center` and `end`. Call `refresh()` after state changes that affect `isEnabled`. |
 | `sidebar` | `addPanel({ id, title, icon, order, render(container) })`. `render` runs lazily the first time the panel is shown. You can also call `open(id)`, `close()` and `toggle()`. |
-| `overlays` | `toast(message)`, `prompt({...})`, `progress(title, onCancel)`. |
+| `overlays` | `toast(message)`, `prompt({...})` (also `multiline`, `required`), `choose({ title, choices, cancelId })` for a question with buttons, `progress(title, onCancel)`, `contextMenu(x, y, items)`. |
 | `workspace` | All tabs and side-by-side groups in the window: `tabs`, `activeTab`, `activeGroup`, `groups`, `open()`, `activate()`, `close()`, `move()`, `split()`, `tabFromElement()`. Each group has an `overlay` element for floating UI (the find bar lives in `workspace.activeGroup.overlay`). Listen to `workspace.events` for `active:changed` and `tabs:changed`. |
-| `host` | The environment: `openFileDialog()`, `getPrinters()`, `print(options?)`, `kind` (`"tauri"` or `"web"`), `isMac`, `supportsWindows`, and moving tabs between windows (`detachTab`, `requestTab`). |
+| `host` | The environment: `openFileDialog()`, `getPrinters()`, `print(options?)`, `kind` (`"tauri"` or `"web"`), `isMac`, `supportsWindows`, moving tabs between windows (`detachTab`, `requestTab`), and in the desktop app `annotate(data, edits)` (add or delete comments, see the comments plugin), `saveFile`/`saveFileAs`. |
 | `subscriptions` | Put disposables here. Everything in it is released when the plugin deactivates. |
 
 Built-in items use orders in multiples of 10, so you can slot your own in
@@ -127,6 +127,14 @@ To put a command in the native application menu as well, add an entry in
 `build()` in [`src-tauri/src/menu.rs`](../src-tauri/src/menu.rs) with
 `item(app, label, commandId, shortcut)`. The shortcut is only shown there; the
 renderer's keybinding service handles the key itself.
+
+## Changing the document
+
+A plugin that changes the PDF (as the comments plugin does) produces new bytes and
+hands them to the tab's viewer with `viewer.current.replaceData(bytes)`. The
+document reloads at the same page, zoom and scroll position and counts as
+*modified* (`document:modified` fires, the tab shows a dot) until the user
+saves it with `file.save` / `file.saveAs`; closing it first asks to save.
 
 ## Working with tabs
 

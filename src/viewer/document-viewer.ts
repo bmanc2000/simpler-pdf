@@ -39,6 +39,8 @@ export interface ViewerEvents {
   "document:closed": Record<string, never>;
   "page:changed": { page: number; total: number };
   "zoom:changed": { scale: number; value: ZoomValue };
+  /** The document gained (or, once saved, lost) changes that aren't on disk. */
+  "document:modified": { modified: boolean };
 }
 
 /** Thrown by `open()` when the user dismisses the password prompt. */
@@ -70,6 +72,9 @@ export class DocumentViewer implements Disposable {
   private readonly disposables = new DisposableStore();
   private zoomValue: ZoomValue = DEFAULT_ZOOM;
   private pendingPage = 0;
+  /** Scroll position to restore once a reloaded document is laid out. */
+  private pendingScroll: { top: number; left: number } | null = null;
+  private modifiedFlag = false;
 
   constructor(
     readonly container: HTMLDivElement,
@@ -102,8 +107,14 @@ export class DocumentViewer implements Disposable {
 
     this.pdfEventBus.on("pagesinit", () => {
       this.pdfViewer.currentScaleValue = String(this.zoomValue);
-      if (this.pendingPage > 1) this.goToPage(this.pendingPage);
+      if (this.pendingScroll) {
+        this.container.scrollTop = this.pendingScroll.top;
+        this.container.scrollLeft = this.pendingScroll.left;
+      } else if (this.pendingPage > 1) {
+        this.goToPage(this.pendingPage);
+      }
       this.pendingPage = 0;
+      this.pendingScroll = null;
     });
     this.pdfEventBus.on("pagechanging", ({ pageNumber }: { pageNumber: number }) => {
       this.events.emit("page:changed", { page: pageNumber, total: this.pageCount });
@@ -151,8 +162,38 @@ export class DocumentViewer implements Disposable {
     return this.zoomValue;
   }
 
+  /** Whether the document has changes (e.g. comments) that aren't saved to disk yet. */
+  get modified(): boolean {
+    return this.modifiedFlag;
+  }
+
+  setModified(modified: boolean): void {
+    if (modified === this.modifiedFlag) return;
+    this.modifiedFlag = modified;
+    this.events.emit("document:modified", { modified });
+  }
+
+  /**
+   * Shows new bytes for the open document (e.g. with a comment added), keeping the
+   * page, zoom and scroll position. The document counts as modified afterwards.
+   */
+  async replaceData(data: Uint8Array): Promise<LoadedDocument> {
+    const doc = this.current;
+    if (!doc) throw new Error("No document is open");
+    const page = this.currentPage;
+    const scroll = { top: this.container.scrollTop, left: this.container.scrollLeft };
+    return this.open({ name: doc.name, path: doc.path, data, password: doc.password }, { page, zoom: this.zoomValue, modified: true, scroll });
+  }
+
+  /** After Save As: the document now lives at another path. */
+  setFile(name: string, path: string): void {
+    if (!this.current) return;
+    this.current.name = name;
+    this.current.path = path;
+  }
+
   /** Opens a document, optionally restoring a page and zoom (e.g. for a tab moved from another window). */
-  async open(source: DocumentSource, initial: { page?: number; zoom?: ZoomValue } = {}): Promise<LoadedDocument> {
+  async open(source: DocumentSource, initial: { page?: number; zoom?: ZoomValue; modified?: boolean; scroll?: { top: number; left: number } } = {}): Promise<LoadedDocument> {
     await this.close();
     this.events.emit("document:loading", { name: source.name });
 
@@ -191,8 +232,10 @@ export class DocumentViewer implements Disposable {
       };
 
       this.current = loaded;
+      this.setModified(initial.modified ?? false);
       this.zoomValue = initial.zoom ?? DEFAULT_ZOOM;
       this.pendingPage = initial.page ?? 0;
+      this.pendingScroll = initial.scroll ?? null;
       this.pdfViewer.setDocument(pdf);
       this.linkService.setDocument(pdf);
       this.events.emit("document:loaded", loaded);
