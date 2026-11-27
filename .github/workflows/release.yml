@@ -7,19 +7,24 @@ on:
     tags: ["v*"]
 
 permissions:
-  contents: write
+  contents: read
 
 env:
-  GH_TOKEN: ${{ github.token }}
   TAG: ${{ github.ref_name }}
 
 # Assets go straight to the release with gh; no actions/upload-artifact
-# (the account's artifact storage quota is used up).
+# (the account's artifact storage quota is used up). Only the jobs that write the
+# release get contents: write, and release builds use no caches, so nothing a
+# pull request's run cached can end up in a published package.
 jobs:
   create-release:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
       - name: Check the tag matches package.json
         run: |
           version="v$(node -p 'require("./package.json").version')"
@@ -27,7 +32,10 @@ jobs:
             echo "::error::Tag $TAG doesn't match package.json version $version"
             exit 1
           fi
+      # The token only in the steps that publish, not in npm ci or the build (package install scripts).
       - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --verify-tag --title "Simpler PDF ${TAG#v}" --generate-notes
 
   build:
@@ -44,8 +52,12 @@ jobs:
             bundles: deb
             assets: src-tauri/target/release/bundle/deb/*.deb
     runs-on: ${{ matrix.os }}
+    permissions:
+      contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install Linux build dependencies
         if: runner.os == 'Linux'
@@ -53,16 +65,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev build-essential pkg-config
 
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 22
-          cache: npm
+          node-version-file: .nvmrc
 
-      - uses: dtolnay/rust-toolchain@stable
-
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
+      - uses: dtolnay/rust-toolchain@39008827e6b4319a349e9a42dfc90579dd25f1ca # stable
 
       - run: npm ci
 
@@ -70,4 +77,6 @@ jobs:
 
       - name: Upload to the release
         shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: gh release upload "$TAG" ${{ matrix.assets }} --clobber
