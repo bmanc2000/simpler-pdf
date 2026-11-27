@@ -152,8 +152,8 @@ Pushing a tag such as `v0.2.0` (it must match `package.json`'s version) runs
 `.github/workflows/release.yml`, which builds the Windows installer and the
 `.deb` (on Ubuntu 22.04, so it installs on 22.04 and later) and publishes them
 on a GitHub Release. CI (`.github/workflows/ci.yml`) type-checks and runs the
-TypeScript and Rust tests, clippy and a build on Windows and Ubuntu for every
-push and pull request. Neither workflow uploads Actions artifacts.
+TypeScript and Rust tests, clippy, a build and the end-to-end UI tests on
+Windows and Ubuntu for every push and pull request. Neither workflow uploads Actions artifacts.
 
 ## Ask AI setup
 
@@ -212,7 +212,17 @@ npm run typecheck
 npm test             # renderer unit tests (Vitest)
 npm run test:rust    # backend unit tests (cargo test)
 npm run fixtures     # regenerate tests/fixtures/*.pdf (needs Python + reportlab)
+npm run test:e2e     # builds the debug app and runs the UI tests (WebdriverIO + tauri-driver)
 ```
+
+The UI tests need `cargo install tauri-driver --locked`; on Linux also
+`webkit2gtk-driver` and `xvfb` (run `dbus-run-session -- xvfb-run -a npm run test:e2e`
+when headless). On Windows the suite downloads the msedgedriver matching the
+installed WebView2 (or set `MSEDGEDRIVER`). Close Simpler PDF first: the app is
+single-instance. The tests use their own data folder (`SIMPLER_PDF_DATA_DIR`),
+never your settings. `TEST_FILTER=text` runs matching tests only;
+`E2E_PRINTER=VirtualDuplex` (after `sudo bash tests/e2e/setup-virtual-printer.sh`,
+Linux) adds a real print job. Screenshots go to `tests/e2e/artifacts/`.
 
 ## Project layout
 
@@ -238,6 +248,7 @@ src/                 Renderer (runs in the Tauri web view or a plain browser)
   plugins/           every user-facing feature, one folder each
   shared/ai/         Ask AI types shared with the backend's JSON
 tests/unit           Vitest unit tests
+tests/e2e            WebdriverIO end-to-end tests (wdio.conf.mjs, specs/)
 docs/                Plugin guide
 ```
 
