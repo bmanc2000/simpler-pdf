@@ -30,7 +30,9 @@ async function typeComment(text) {
 }
 
 /** Drags on page 1 with pointer events, through `points` given as fractions of the page. */
-function drag(points) {
+async function drag(points) {
+  // Adding a comment reloads the document: wait for page 1 to be drawn again.
+  await waitFor(() => !!document.querySelector('.page[data-page-number="1"] .textLayer span'), [], "page 1's text layer");
   return browser.execute((points) => {
     const page = document.querySelector('.page[data-page-number="1"]');
     const container = page.closest(".viewer-container");
