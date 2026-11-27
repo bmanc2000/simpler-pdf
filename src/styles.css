@@ -1622,3 +1622,44 @@ body:not(.has-groups) .tab.active::before {
   margin: 0;
   font-size: 12px;
 }
+
+/* ---------- Info bar (e.g. "not your default PDF viewer") ---------- */
+
+.info-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px 6px 14px;
+  background: linear-gradient(var(--accent-soft), var(--accent-soft)), var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+}
+
+.info-bar-text {
+  flex: 1;
+  min-width: 0;
+}
+
+.info-bar-button {
+  height: 28px;
+  padding: 0 12px;
+}
+
+.info-bar-close {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 18px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.info-bar-close:hover {
+  background: var(--bg-hover);
+  color: var(--text);
+}

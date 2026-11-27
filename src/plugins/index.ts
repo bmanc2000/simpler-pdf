@@ -1,6 +1,7 @@
 import type { Plugin } from "../core/plugin";
 import { aiChatPlugin } from "./ai-chat";
 import { commentsPlugin } from "./comments";
+import { defaultViewerPlugin } from "./default-viewer";
 import { findPlugin } from "./find";
 import { navigationPlugin } from "./navigation";
 import { outlinePlugin } from "./outline";
@@ -20,4 +21,5 @@ export const builtinPlugins: Plugin[] = [
   thumbnailsPlugin,
   commentsPlugin,
   aiChatPlugin,
+  defaultViewerPlugin,
 ];

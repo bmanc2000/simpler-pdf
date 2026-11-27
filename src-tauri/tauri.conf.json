@@ -37,7 +37,7 @@
         "ext": [
           "pdf"
         ],
-        "name": "PDF Document",
+        "name": "SimplerPDF.Document",
         "description": "PDF Document",
         "mimeType": "application/pdf",
         "role": "Viewer"
@@ -45,13 +45,23 @@
     ],
     "windows": {
       "nsis": {
-        "installMode": "currentUser"
+        "installMode": "currentUser",
+        "installerHooks": "windows/hooks.nsh"
       }
     },
     "linux": {
       "deb": {
-        "depends": []
+        "depends": [],
+        "recommends": [
+          "xdg-utils",
+          "gnome-keyring"
+        ],
+        "desktopTemplate": "linux/simpler-pdf.desktop"
       }
-    }
+    },
+    "publisher": "Simpler PDF",
+    "homepage": "https://github.com/bmanc2000/simpler-pdf",
+    "license": "MIT",
+    "longDescription": "A small, fast PDF reader with tabs, side-by-side views, printing and an Ask AI panel."
   }
 }
