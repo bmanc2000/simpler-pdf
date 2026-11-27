@@ -45,7 +45,7 @@ export interface PrintJobOptions {
 }
 
 /**
- * Everything the app needs from the environment it runs in. The Electron host
+ * Everything the app needs from the environment it runs in. The Tauri host
  * talks to the Rust backend; the web host uses plain browser APIs. Adding a new
  * host (e.g. a browser extension) means implementing this interface.
  */

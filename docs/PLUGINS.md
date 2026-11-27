@@ -40,7 +40,7 @@ runtime plugins loaded after startup, call
 | `sidebar` | `addPanel({ id, title, icon, order, render(container) })`. `render` runs lazily the first time the panel is shown. You can also call `open(id)`, `close()` and `toggle()`. |
 | `overlays` | `toast(message)`, `prompt({...})`, `progress(title, onCancel)`. |
 | `workspace` | All tabs and side-by-side groups in the window: `tabs`, `activeTab`, `activeGroup`, `groups`, `open()`, `activate()`, `close()`, `move()`, `split()`, `tabFromElement()`. Each group has an `overlay` element for floating UI (the find bar lives in `workspace.activeGroup.overlay`). Listen to `workspace.events` for `active:changed` and `tabs:changed`. |
-| `host` | The environment: `openFileDialog()`, `getPrinters()`, `print(options?)`, `kind` (`"electron"` or `"web"`), `isMac`, `supportsWindows`, and moving tabs between windows (`detachTab`, `requestTab`). |
+| `host` | The environment: `openFileDialog()`, `getPrinters()`, `print(options?)`, `kind` (`"tauri"` or `"web"`), `isMac`, `supportsWindows`, and moving tabs between windows (`detachTab`, `requestTab`). |
 | `subscriptions` | Put disposables here. Everything in it is released when the plugin deactivates. |
 
 Built-in items use orders in multiples of 10, so you can slot your own in
@@ -91,10 +91,12 @@ export const documentInfoPlugin: Plugin = {
 
 The Ask AI panel ([`src/plugins/ai-chat/`](../src/plugins/ai-chat)) talks to AI
 services through the host (`ctx.host.ai`); the requests themselves run in the
-main process ([`electron/ai/`](../electron/ai)), where API keys are kept. To add
-a service, implement `ChatProvider` in `electron/ai/providers/`, list it in
-`providers/index.ts`, and give it a label in `electron/ai/shared/types.ts` and
-its document limits in `electron/ai/shared/document.ts`.
+Rust backend ([`src-tauri/src/ai/`](../src-tauri/src/ai)), where API keys are kept.
+To add a service, write a provider module in `src-tauri/src/ai/providers/`
+(its `send` and `list_models`), list it in `answer` in `providers/mod.rs` and
+in `PROVIDER_IDS` (both `src-tauri/src/ai/types.rs` and `src/shared/ai/types.ts`),
+and give it a label in `src/shared/ai/types.ts` and its document limits in
+`src/shared/ai/document.ts`.
 
 ## Example: a command with a toolbar button and shortcut
 
@@ -122,8 +124,9 @@ export const rotatePlugin: Plugin = {
 ```
 
 To put a command in the native application menu as well, add an entry in
-`buildMenu()` in [`electron/main.ts`](../electron/main.ts) with
-`commandItem(label, commandId, accelerator)`.
+`build()` in [`src-tauri/src/menu.rs`](../src-tauri/src/menu.rs) with
+`item(app, label, commandId, shortcut)`. The shortcut is only shown there; the
+renderer's keybinding service handles the key itself.
 
 ## Working with tabs
 
@@ -160,7 +163,8 @@ workspace.element.addEventListener("wheel", (event) => {
 - **Guard against document and tab switches.** Async work should check that
   `viewer.document?.pdf` is still the document it started with before writing
   to the DOM (see the thumbnails and comments plugins).
-- **Stay host-agnostic.** Go through `host` rather than calling Electron APIs,
+- **Stay host-agnostic.** Go through `host` rather than calling Tauri APIs,
   so the plugin also works in the web build used for development and tests. If
-  you need a new native capability, add it to the `Host` interface, both host
-  implementations, and the preload bridge.
+  you need a new native capability, add it to the `Host` interface (optional,
+  if the web host can't provide it), both host implementations, and a Tauri
+  command in `src-tauri/` registered in `lib.rs`.

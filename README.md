@@ -1,8 +1,15 @@
-# Simple PDF
+# Simpler PDF
 
-A simple, fast desktop PDF reader. It renders with the same engine as Firefox's
-built-in viewer ([pdf.js](https://mozilla.github.io/pdf.js/)) and keeps the
-interface out of the way:
+A small, fast desktop PDF reader for Windows and Linux. It renders with the same
+engine as Firefox's built-in viewer ([pdf.js](https://mozilla.github.io/pdf.js/))
+and keeps the interface out of the way.
+
+Simpler PDF is the [Tauri](https://tauri.app) port of the Electron-based
+Simple PDF: the same features, with a Rust backend and the system web view
+(WebView2 on Windows, WebKitGTK on Linux) instead of a bundled Chromium. The
+Windows installer is about 4.5 MB (Electron: 119 MB) and the installed app
+about 9 MB (Electron: 375 MB), and the window appears in roughly a third of
+the time.
 
 - **Opens at full width.** Documents open in *Fit Width*. Fit Page, Actual Size
   and fixed zoom levels are one click (or shortcut) away.
@@ -24,8 +31,7 @@ interface out of the way:
   - paper size, and orientation (*Auto* turns pages to suit the paper);
   - comments and form fields included or left out.
 
-  Pages are rendered at 300 DPI. *Use system dialog…* falls back to the
-  operating system's own dialog.
+  *Use system dialog…* falls back to the operating system's own dialog.
 - **Full-quality rendering.** Selectable text, clickable links, form fields,
   CJK text (CMaps), non-embedded standard fonts, JPEG 2000 and ICC colour
   profiles all work. Pages are drawn pixel-for-pixel at your display's scaling
@@ -46,76 +52,108 @@ interface out of the way:
 - **Extensible.** Every feature above beyond opening a file is a plugin built
   on the same public API that new features use. See [docs/PLUGINS.md](docs/PLUGINS.md).
 
+- **Default PDF viewer.** If Simpler PDF isn't your default PDF viewer, a small
+  bar offers to make it so (at most once per launch; *Don't ask again* turns it
+  off). *File → Make Default PDF Viewer…* does the same at any time. See
+  [Make it your default PDF viewer](#make-it-your-default-pdf-viewer).
+
 ## Install
 
 Download the file for your system from the
-[Releases page](https://github.com/bmanc2000/simple-pdf/releases).
+[Releases page](https://github.com/bmanc2000/simpler-pdf/releases).
 
 ### Windows 10/11 (64-bit)
 
-| File | Use it to |
-| --- | --- |
-| `Simple-PDF-<version>-x64-portable.exe` | **Try it out.** A single file that runs without installing anything. Double-click it, or drag a PDF onto it. |
-| `Simple-PDF-Setup-<version>-x64.exe` | **Install it** (per user, no admin rights needed), with Start menu and desktop shortcuts. You need this to make it your default PDF reader. |
+Run `Simpler PDF_<version>_x64-setup.exe`. It installs for the current user
+(no admin rights needed) into `%LOCALAPPDATA%\Simpler PDF`, adds a Start menu
+shortcut (and a desktop shortcut if you leave that box ticked), registers
+Simpler PDF for `.pdf` files and lists it under **Settings → Apps → Default
+apps**. Uninstall it from **Settings → Apps → Installed apps**; that removes
+the file association and registration too.
+
+Silent install: `"Simpler PDF_<version>_x64-setup.exe" /S` (add `/NS` to skip
+the shortcuts).
 
 The builds aren't code-signed yet, so Windows SmartScreen will warn you the
-first time. Click **More info → Run anyway**.
+first time. Click **More info → Run anyway**. Simpler PDF uses the WebView2
+runtime that ships with Windows 10/11; the installer fetches it if it's missing.
 
-**Make it your default PDF reader:** after installing, open
-**Settings → Apps → Default apps**, search for `.pdf`, and choose **Simple PDF**.
-You can also right-click a PDF → **Open with → Choose another app**, pick
-Simple PDF and tick **Always**.
-Uninstall it from **Settings → Apps → Installed apps**.
+### Ubuntu 22.04 / 24.04 and other Debian-based systems (64-bit)
 
-### Ubuntu 24.04 / 26.04 (64-bit)
-
-`simple-pdf_<version>_amd64.deb` is a single package that installs the app,
-its menu entry and icon. It also adds the AppArmor profile Ubuntu 24.04+
-requires for Electron apps.
+`simpler-pdf_<version>_amd64.deb` installs the app, its menu entry (Office) and
+icon, and declares it a viewer for `application/pdf`.
 
 ```bash
-sudo apt install ./simple-pdf_<version>_amd64.deb   # install (apt pulls in any missing libraries)
-simple-pdf some-file.pdf                            # or launch "Simple PDF" from the app grid
-sudo apt remove simple-pdf                          # uninstall
+sudo apt install ./simpler-pdf_<version>_amd64.deb   # apt pulls in WebKitGTK 4.1 and GTK 3
+simpler-pdf some-file.pdf                             # or launch "Simpler PDF" from the app grid
+sudo apt remove simpler-pdf                           # uninstall
 ```
 
-Installing doesn't change your default PDF reader. Once you're happy with it:
-right-click a PDF in Files → **Open With… →** select **Simple PDF** → turn on
-**Always use for this file type**. Or run:
+### Make it your default PDF viewer
 
-```bash
-gio mime application/pdf simple-pdf.desktop
-```
+Use the bar's **Make default** button or *File → Make Default PDF Viewer…*:
+
+- **Windows** doesn't let apps make themselves the default, so this opens
+  **Settings → Default apps** at Simpler PDF's page; set it for `.pdf` there.
+  (You can also right-click a PDF → **Open with → Choose another app**, pick
+  Simpler PDF and choose **Always**.) This needs the installed app: a copy run
+  from a build folder isn't registered with Windows.
+- **Linux** sets it directly with `xdg-mime` (from `xdg-utils`). By hand:
+  `xdg-mime default simpler-pdf.desktop application/pdf`.
 
 ## Development
 
-### Getting started
+### Requirements
 
-Requirements: Node.js 22.13 or newer.
+- Node.js 22.13 or newer
+- Rust (stable; the crate uses edition 2024)
+- **Windows:** the WebView2 runtime (preinstalled on Windows 10/11) and the
+  Visual Studio C++ build tools
+- **Linux (Ubuntu/Debian):**
+  ```bash
+  sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev librsvg2-dev \
+    libayatana-appindicator3-dev libxdo-dev build-essential pkg-config
+  ```
+
+See [Tauri's prerequisites](https://tauri.app/start/prerequisites/) for other systems.
+
+### Getting started
 
 ```bash
 npm install          # also copies pdf.js fonts/CMaps/wasm into public/pdfjs
-npm start            # build and launch the app
-npm run dev          # launch Electron against the Vite dev server (hot reload)
-npm run dev:web      # run the viewer in a browser at http://localhost:5173
+npm run dev          # the desktop app against the Vite dev server (hot reload)
+npm run dev:web      # just the viewer in a browser at http://localhost:5173
                      #   tip: append ?file=/path/to/served.pdf to load a document
 ```
 
-Open a file from the command line with `npx electron . path/to/file.pdf`
-after building.
+A debug build of the app, opening a file:
+
+```bash
+npx tauri build --debug --no-bundle
+src-tauri/target/debug/simpler-pdf tests/fixtures/sample.pdf   # .exe on Windows
+```
+
+The app is single-instance: launching it again (e.g. *Open with*) hands the
+files to the running instance.
 
 ### Packaging
 
 ```bash
-npm run dist:linux   # release/simple-pdf_<version>_amd64.deb
-npm run dist:win     # release/*.exe (installer + portable); build on Windows
+npx tauri build                    # Windows: src-tauri/target/release/bundle/nsis/*-setup.exe
+npx tauri build --bundles deb      # Linux:   src-tauri/target/release/bundle/deb/*.deb
 ```
 
-Pushing a tag such as `v0.1.0` runs `.github/workflows/release.yml`. It builds
-both platforms on GitHub's Windows and Ubuntu runners, smoke-tests each
-packaged app, and publishes them as a GitHub Release. Pull requests that touch
-packaging run the same builds and attach the files to the workflow run.
-`python3 scripts/make-icon.py` regenerates the icons in `build/`.
+The first Windows build downloads the NSIS tools. Installer settings live in
+the `bundle` section of `src-tauri/tauri.conf.json`; the Windows
+Default apps registration is in `src-tauri/windows/hooks.nsh` and the Linux
+desktop entry template in `src-tauri/linux/simpler-pdf.desktop`.
+
+Pushing a tag such as `v0.2.0` (it must match `package.json`'s version) runs
+`.github/workflows/release.yml`, which builds the Windows installer and the
+`.deb` (on Ubuntu 22.04, so it installs on 22.04 and later) and publishes them
+on a GitHub Release. CI (`.github/workflows/ci.yml`) type-checks and runs the
+TypeScript and Rust tests, clippy and a build on Windows and Ubuntu for every
+push and pull request. Neither workflow uploads Actions artifacts.
 
 ## Ask AI setup
 
@@ -130,11 +168,12 @@ can use several at once:
 | **Claude Code** (no key) | [Claude Code](https://claude.com/claude-code) installed, and signed in once by running `claude` in a terminal | Claude Code reads the PDF from a private folder in the app's data folder, a few pages at a time, so very long PDFs work |
 | **Local model** | [Ollama](https://ollama.com) (`ollama pull llama3.1`), LM Studio, or any OpenAI-compatible server | The PDF's extracted text, up to a limit you set (local models have small context windows) |
 
-- **Keys** are encrypted with the operating system's keychain (DPAPI on
-  Windows, Keychain on macOS, the Secret Service on Linux) and stored in the
-  app's settings folder. They stay in the main process: the window never sees
-  them, and all requests to AI services are made from there. API use is billed
-  to the account the key belongs to.
+- **Keys** are kept in the operating system's credential store (Windows
+  Credential Manager, the macOS Keychain, the Secret Service on Linux, e.g.
+  GNOME Keyring), never in a settings file. They stay in the Rust backend: the
+  window never sees them, and all requests to AI services are made from there.
+  On Linux without a keyring, keys can't be saved. API use is billed to the
+  account the key belongs to.
 - **Models** can be changed per service; *Load models* lists what your key or
   server offers. Defaults: `claude-opus-5-5`, `gpt-6.2-astra`, `gemini-3.8-flash`.
 - **Long PDFs.** Claude takes PDFs up to 600 pages and 32 MB per request (100
@@ -169,49 +208,45 @@ can use several at once:
 ## Testing
 
 ```bash
-npm test             # unit tests (Vitest)
-npm run test:e2e     # builds, then drives the real Electron app with Playwright
-                     #   on headless Linux: xvfb-run -a npm run test:e2e
+npm run typecheck
+npm test             # renderer unit tests (Vitest)
+npm run test:rust    # backend unit tests (cargo test)
 npm run fixtures     # regenerate tests/fixtures/*.pdf (needs Python + reportlab)
-TEST_FILTER=print npm run test:e2e          # run only matching e2e tests
-E2E_PRINTER=VirtualDuplex npm run test:e2e  # also print through CUPS to a virtual
-                                            #   printer from tests/e2e/setup-virtual-printer.sh
 ```
-
-The end-to-end suite checks the full-width default, the collapsed sidebar,
-bookmarks, thumbnails, comments, navigation, zoom, find, password prompts,
-tabs, side-by-side views, moving tabs between windows, the Ask AI panel
-(against a mock local model server), and the print dialog
-(the exact settings sent to the printer and the printed sheets). In CI it also
-prints to a virtual CUPS printer and checks that copies, two-sided and
-grayscale reach the print driver. Screenshots go
-to `tests/e2e/artifacts/`.
 
 ## Project layout
 
 ```
-electron/            Main process: window, menus, file opening, print dialog, IPC
-  main.ts            windows, app:// protocol, single-instance, OS file associations, tab hand-over, printing
-  preload.ts         the small, typed bridge exposed to the renderer
-  ai/                Ask AI: settings and encrypted keys, one provider per AI service, Claude Code runner
-src/                 Renderer (runs in Electron or a plain browser)
+src-tauri/           Rust backend (Tauri 2)
+  src/lib.rs         app setup, plugins and the command list
+  src/windows.rs     windows, tabs moving between windows, file opening
+  src/files.rs       staging file bytes for the renderer
+  src/menu.rs        the native menu (items run renderer commands)
+  src/print.rs       printers and printing
+  src/default_app.rs default PDF viewer status and change
+  src/ai/            Ask AI: settings, keys in the OS credential store, one provider per AI service
+  windows/hooks.nsh  NSIS installer hooks (Default apps registration)
+  linux/             .deb desktop entry template
+  tauri.conf.json    app and installer configuration
+src/                 Renderer (runs in the Tauri web view or a plain browser)
   app.ts             composition root: wires services together and loads plugins
   workspace/         tabs, side-by-side groups, tab drag and drop, ActiveViewer facade
   core/              framework: commands + keybindings, event bus, plugin manager
-  host/              environment abstraction (Electron vs. web)
+  host/              environment abstraction (Tauri vs. web)
   viewer/            DocumentViewer, a thin wrapper over the pdf.js PDFViewer
   ui/                toolbar, sidebar, dialogs/toasts
   plugins/           every user-facing feature, one folder each
+  shared/ai/         Ask AI types shared with the backend's JSON
 tests/unit           Vitest unit tests
-tests/e2e            Playwright + Electron end-to-end tests
-docs/                Architecture and plugin guide
+docs/                Plugin guide
 ```
 
 ## Security
 
-The renderer runs with `contextIsolation`, `sandbox` and no Node.js access,
-behind a strict Content-Security-Policy. It is served from a custom `app://`
-scheme rather than `file://`. Only open-file, print and Ask AI go over IPC; the
-renderer cannot read arbitrary files. AI requests are made by the main process,
-so the renderer's CSP still allows no network access, and API keys never reach it. Links in documents open in the system
-browser, and in-app navigation away from the viewer is blocked.
+The renderer has no direct file system or network access and runs behind a
+strict Content-Security-Policy. It reaches the backend only through the Tauri
+commands registered in `src-tauri/src/lib.rs` (open file dialog, windows and
+tabs, printing, default viewer, Ask AI), so it cannot read arbitrary files. AI
+requests are made by the backend, so the renderer's CSP still allows no
+network access, and API keys never reach it. Links in documents open in the
+system browser.
