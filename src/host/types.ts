@@ -6,6 +6,8 @@ export interface OpenedFile {
   /** Absolute path on disk, when the host knows it. */
   path?: string;
   data: Uint8Array;
+  /** The file's state on disk when it was read (opaque); Save hands it back to detect changes made elsewhere since. */
+  stamp?: string;
 }
 
 /** Everything needed to recreate a tab elsewhere (another group or window). */
@@ -83,6 +85,7 @@ export type CommentEdit =
 export interface SavedFile {
   name: string;
   path: string;
+  stamp?: string;
 }
 
 /**
@@ -132,8 +135,11 @@ export interface Host {
   makeDefaultViewer?(): Promise<DefaultViewerStatus>;
   /** Applies comment edits to a PDF and resolves to the updated bytes; only the desktop app can. */
   annotate?(data: Uint8Array, edits: CommentEdit[]): Promise<Uint8Array>;
-  /** Overwrites a file this app opened (or saved) at `path`. */
-  saveFile?(path: string, data: Uint8Array): Promise<void>;
+  /**
+   * Overwrites a file this app opened (or saved) at `path`, unless it changed on disk since
+   * `stamp` (the document's OpenedFile/SavedFile stamp). Resolves to the new stamp.
+   */
+  saveFile?(path: string, data: Uint8Array, stamp?: string): Promise<string | undefined>;
   /** Asks where to save, then saves; null if the user cancelled. */
   saveFileAs?(name: string, data: Uint8Array, path?: string): Promise<SavedFile | null>;
   /** Asked before the window closes; resolve false to keep it open. */

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { copyFileSync, mkdtempSync, readFileSync } from "node:fs";
+import { appendFileSync, copyFileSync, mkdtempSync, readFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { browser, $ } from "@wdio/globals";
@@ -136,6 +136,12 @@ describe("comments", () => {
       "the comment to go",
     );
     assert.equal(await count(".comment-reply-text"), 0);
+
+    // Something else changes the file meanwhile: Save won't overwrite that.
+    appendFileSync(file, "\n% changed by another app\n");
+    await press("Control", "s");
+    await waitFor(() => /changed on disk/.test(document.querySelector(".toast-error")?.textContent ?? ""), [], "Save to refuse");
+    assert.match(await browser.execute(() => document.querySelector(".tab.active").className), /tab-modified/);
 
     await command("file.close");
     await waitFor(() => /Save changes/.test(document.querySelector(".modal-title")?.textContent ?? ""), [], "the save prompt");

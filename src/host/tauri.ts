@@ -134,8 +134,8 @@ export class TauriHost implements Host {
     return new Uint8Array(await invokeRaw<ArrayBuffer>("annotate_pdf", { edits }, data));
   }
 
-  async saveFile(path: string, data: Uint8Array): Promise<void> {
-    await invokeRaw("save_pdf", { path }, data);
+  async saveFile(path: string, data: Uint8Array, stamp?: string): Promise<string | undefined> {
+    return (await invokeRaw<string | null>("save_pdf", { path, stamp: stamp ?? null }, data)) ?? undefined;
   }
 
   saveFileAs(name: string, data: Uint8Array, path?: string): Promise<SavedFile | null> {

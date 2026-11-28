@@ -111,7 +111,7 @@ export class App {
       let group = target?.group;
       if (target?.split) group = this.workspace.addGroup(this.workspace.groups.indexOf(target.group) + (target.split === "right" ? 1 : 0));
       return await this.workspace.open(
-        { name: file.name, path: file.path, data: file.data, password: state.password },
+        { name: file.name, path: file.path, data: file.data, password: state.password, stamp: file.stamp },
         { group, index: target?.split ? 0 : target?.index, page: state.page, zoom: state.zoom as ZoomValue | undefined, modified: state.modified },
       );
     } catch (error) {
@@ -130,11 +130,11 @@ export class App {
       // Filled-in form fields are kept too.
       const data = doc.pdf.annotationStorage.size > 0 ? await doc.pdf.saveDocument() : doc.data;
       if (!as && doc.path && this.host.saveFile) {
-        await this.host.saveFile(doc.path, data);
+        doc.stamp = await this.host.saveFile(doc.path, data, doc.stamp);
       } else {
         const saved = await this.host.saveFileAs?.(doc.name, data, doc.path);
         if (!saved) return false;
-        tab.setFile(saved.name, saved.path);
+        tab.setFile(saved.name, saved.path, saved.stamp);
         this.updateTitle();
       }
       // So the next form edit marks it modified again.

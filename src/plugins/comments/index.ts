@@ -103,7 +103,7 @@ export const commentsPlugin: Plugin = {
         const base = doc.pdf.annotationStorage.size > 0 ? await doc.pdf.saveDocument() : doc.data;
         const updated = await host.annotate(base, edits);
         if (tab.viewer.document !== doc) return false;
-        await tab.viewer.replaceData(updated);
+        await tab.viewer.replaceData(updated, base);
         return true;
       } catch (error) {
         console.error(error);

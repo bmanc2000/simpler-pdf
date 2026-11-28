@@ -14,9 +14,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub struct Staging {
     next: AtomicU64,
     items: Mutex<HashMap<u64, Vec<u8>>>,
-    /// Files the app read or the user saved to (the only ones Save may overwrite),
-    /// with their size and modification time then, to notice changes made since.
-    known: Mutex<HashMap<PathBuf, Option<FileStamp>>>,
+    /// Files the app read or the user saved to: the only ones Save may overwrite.
+    known: Mutex<std::collections::HashSet<PathBuf>>,
 }
 
 impl Staging {
@@ -30,21 +29,27 @@ impl Staging {
         self.items.lock().unwrap().remove(&id)
     }
 
-    /// Notes that the app read or wrote `path`, as it is on disk now.
+    /// Notes that the app read or wrote `path`, so Save may overwrite it.
     pub fn remember(&self, path: &Path) {
-        self.known.lock().unwrap().insert(path.to_path_buf(), FileStamp::of(path));
+        self.known.lock().unwrap().insert(path.to_path_buf());
     }
 
-    /// Whether Save may overwrite `path`: a file the app opened or saved, unchanged since.
-    pub fn check_can_save(&self, path: &Path) -> Result<(), String> {
-        match self.known.lock().unwrap().get(path) {
-            None => Err("Simpler PDF can only save over files it opened. Use Save As.".into()),
-            Some(stamp) if *stamp != FileStamp::of(path) => Err(format!(
-                "{} was changed on disk (by another window or app) since it was opened here. Use Save As to keep both versions.",
-                path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
-            )),
-            Some(_) => Ok(()),
+    /// Whether Save may overwrite `path`: a file the app opened or saved, and still as it
+    /// was when this copy of the document was opened or last saved (`expected`, from
+    /// FileStamp::token). Each open document carries its own token, so one window can't
+    /// overwrite what another saved meanwhile, and changes by other apps are noticed too.
+    pub fn check_can_save(&self, path: &Path, expected: Option<&str>) -> Result<(), String> {
+        if !self.known.lock().unwrap().contains(path) {
+            return Err("Simpler PDF can only save over files it opened. Use Save As.".into());
         }
+        let current = FileStamp::of(path).map(|s| s.token());
+        if current.is_some() && current.as_deref() != expected {
+            return Err(format!(
+                "{} was changed on disk (in another window or app) since it was opened here. Use Save As to keep both versions.",
+                path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -60,6 +65,12 @@ impl FileStamp {
         let meta = std::fs::metadata(path).ok()?;
         Some(Self { len: meta.len(), modified: meta.modified().ok() })
     }
+
+    /// An opaque string the renderer keeps with the document and hands back to save.
+    pub fn token(&self) -> String {
+        let nanos = self.modified.and_then(|m| m.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_nanos());
+        format!("{}:{nanos}", self.len)
+    }
 }
 
 /** A file for the renderer: its bytes wait in Staging under `stage_id`. */
@@ -70,15 +81,20 @@ pub struct StagedFile {
     pub name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub path: Option<String>,
+    /// The file's FileStamp token when it was read.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<String>,
 }
 
 pub fn read_and_stage(staging: &Staging, path: &Path) -> std::io::Result<StagedFile> {
     let bytes = std::fs::read(path)?;
+    let stamp = FileStamp::of(path).map(|s| s.token());
     staging.remember(path);
     Ok(StagedFile {
         stage_id: staging.stage(bytes),
         name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "document.pdf".into()),
         path: Some(path.to_string_lossy().into_owned()),
+        stamp,
     })
 }
 
@@ -158,13 +174,17 @@ mod tests {
         let file = dir.join("a.pdf");
         std::fs::write(&file, b"%PDF-1").unwrap();
         let staging = Staging::default();
-        assert!(staging.check_can_save(&file).unwrap_err().contains("Save As"), "not opened by the app");
-        read_and_stage(&staging, &file).unwrap();
-        assert_eq!(staging.check_can_save(&file), Ok(()));
-        std::fs::write(&file, b"%PDF-1 changed elsewhere").unwrap();
-        assert!(staging.check_can_save(&file).unwrap_err().contains("changed on disk"));
-        staging.remember(&file);
-        assert_eq!(staging.check_can_save(&file), Ok(()));
+        let token = || FileStamp::of(&file).map(|s| s.token());
+        assert!(staging.check_can_save(&file, token().as_deref()).unwrap_err().contains("Save As"), "not opened by the app");
+        // Two windows open the same file.
+        let first = read_and_stage(&staging, &file).unwrap().stamp;
+        let second = read_and_stage(&staging, &file).unwrap().stamp;
+        assert_eq!(staging.check_can_save(&file, first.as_deref()), Ok(()));
+        // The first saves; the second's copy is now out of date.
+        std::fs::write(&file, b"%PDF-1 saved by the first window").unwrap();
+        let after_save = token();
+        assert!(staging.check_can_save(&file, second.as_deref()).unwrap_err().contains("changed on disk"));
+        assert_eq!(staging.check_can_save(&file, after_save.as_deref()), Ok(()));
         std::fs::remove_dir_all(&dir).ok();
     }
 

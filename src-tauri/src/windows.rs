@@ -55,6 +55,9 @@ pub struct TabMeta {
     pub path: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub password: Option<String>,
+    /// The file's stamp token as this document last saw it (see files::FileStamp).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stamp: Option<String>,
     /// The bytes hold unsaved changes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub modified: Option<bool>,

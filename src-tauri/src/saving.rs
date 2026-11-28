@@ -4,7 +4,7 @@
 //! picked in a save dialog (see Staging::remember).
 
 use crate::annotate::{self, Edit};
-use crate::files::Staging;
+use crate::files::{FileStamp, Staging};
 use crate::windows::raw_request;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -28,18 +28,21 @@ pub async fn annotate_pdf(request: Request<'_>) -> Result<Response, String> {
 #[derive(Deserialize)]
 struct SaveMeta {
     path: String,
+    /// The FileStamp token of the file as this document last saw it.
+    #[serde(default)]
+    stamp: Option<String>,
 }
 
-/// Raw body: the file's new contents. Overwrites a file the app opened or saved before.
+/// Raw body: the file's new contents. Overwrites a file the app opened or saved before,
+/// if nothing else changed it since. Returns the file's new stamp token.
 #[tauri::command]
-pub async fn save_pdf(app: AppHandle, request: Request<'_>) -> Result<(), String> {
+pub async fn save_pdf(app: AppHandle, request: Request<'_>) -> Result<Option<String>, String> {
     let (meta, bytes): (SaveMeta, Vec<u8>) = raw_request(&request)?;
     let path = PathBuf::from(meta.path);
-    app.state::<Staging>().check_can_save(&path)?;
+    app.state::<Staging>().check_can_save(&path, meta.stamp.as_deref())?;
     let target = path.clone();
     tauri::async_runtime::spawn_blocking(move || write_atomically(&target, &bytes)).await.map_err(|e| e.to_string())??;
-    app.state::<Staging>().remember(&path);
-    Ok(())
+    Ok(FileStamp::of(&path).map(|s| s.token()))
 }
 
 #[derive(Deserialize)]
@@ -53,6 +56,8 @@ struct SaveAsMeta {
 pub struct SavedFile {
     name: String,
     path: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    stamp: Option<String>,
 }
 
 /// Raw body: the file's contents. Asks where to save it; null if the user cancels.
@@ -81,17 +86,18 @@ pub async fn save_pdf_as(app: AppHandle, window: WebviewWindow, request: Request
     tauri::async_runtime::spawn_blocking(move || write_atomically(&target, &bytes)).await.map_err(|e| e.to_string())??;
     app.state::<Staging>().remember(&path);
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| meta.name.clone());
-    Ok(Some(SavedFile { name, path: path.to_string_lossy().into_owned() }))
+    let stamp = FileStamp::of(&path).map(|s| s.token());
+    Ok(Some(SavedFile { name, path: path.to_string_lossy().into_owned(), stamp }))
 }
 
 /// Writes next to the target and renames over it, so a failed save never leaves half a file.
 /// A symbolic link is followed, so the file it points to is the one replaced.
-fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
+fn write_atomically(shown: &Path, bytes: &[u8]) -> Result<(), String> {
     static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
-    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    let path = path.as_path();
+    let real = std::fs::canonicalize(shown).unwrap_or_else(|_| shown.to_path_buf());
+    let path = real.as_path();
     if std::fs::metadata(path).is_ok_and(|m| m.permissions().readonly()) {
-        return Err(format!("{} is read-only. Use Save As.", path.display()));
+        return Err(format!("{} is read-only. Use Save As.", shown.display()));
     }
     let name = path.file_name().ok_or("Not a file name")?.to_string_lossy();
     let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
@@ -111,7 +117,7 @@ fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
     if result.is_err() {
         let _ = std::fs::remove_file(&temp);
     }
-    result.map_err(|e| format!("Couldn't save {}: {e}", path.display()))
+    result.map_err(|e| format!("Couldn't save {}: {e}", shown.display()))
 }
 
 #[cfg(test)]

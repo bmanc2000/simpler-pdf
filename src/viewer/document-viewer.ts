@@ -19,6 +19,8 @@ export interface DocumentSource {
   data: Uint8Array;
   /** Password to try first (e.g. when a protected document moves to another window). */
   password?: string;
+  /** The file's state on disk when read or last saved (see OpenedFile.stamp). */
+  stamp?: string;
 }
 
 export interface LoadedDocument {
@@ -30,6 +32,8 @@ export interface LoadedDocument {
   data: Uint8Array;
   /** The password that unlocked the document, if it needed one. */
   password?: string;
+  /** The file's state on disk when read or last saved (see OpenedFile.stamp). */
+  stamp?: string;
 }
 
 export interface ViewerEvents {
@@ -176,27 +180,30 @@ export class DocumentViewer implements Disposable {
   /**
    * Shows new bytes for the open document (e.g. with a comment added), keeping the
    * page, zoom and scroll position. The document counts as modified afterwards.
+   * If the new bytes don't load, `previous` (default: the current bytes, which
+   * lack unsaved form input) is shown again and the error rethrown.
    */
-  async replaceData(data: Uint8Array): Promise<LoadedDocument> {
+  async replaceData(data: Uint8Array, previous?: Uint8Array): Promise<LoadedDocument> {
     const doc = this.current;
     if (!doc) throw new Error("No document is open");
     const view = { page: this.currentPage, zoom: this.zoomValue, scroll: { top: this.container.scrollTop, left: this.container.scrollLeft } };
     const wasModified = this.modified;
-    const source = { name: doc.name, path: doc.path, password: doc.password };
+    const source = { name: doc.name, path: doc.path, password: doc.password, stamp: doc.stamp };
     try {
       return await this.open({ ...source, data }, { ...view, modified: true });
     } catch (error) {
       // Show the document as it was, with its unsaved changes, rather than an empty tab.
-      await this.open({ ...source, data: doc.data }, { ...view, modified: wasModified });
+      await this.open({ ...source, data: previous ?? doc.data }, { ...view, modified: wasModified || !!previous });
       throw error;
     }
   }
 
   /** After Save As: the document now lives at another path. */
-  setFile(name: string, path: string): void {
+  setFile(name: string, path: string, stamp?: string): void {
     if (!this.current) return;
     this.current.name = name;
     this.current.path = path;
+    this.current.stamp = stamp;
   }
 
   /** Opens a document, optionally restoring a page and zoom (e.g. for a tab moved from another window). */
@@ -236,6 +243,7 @@ export class DocumentViewer implements Disposable {
         title: info?.Title?.trim() || undefined,
         data: source.data,
         password,
+        stamp: source.stamp,
       };
 
       this.current = loaded;

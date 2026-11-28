@@ -75,10 +75,10 @@ export class Tab {
   }
 
   /** After Save As: the tab's document now lives at another path. */
-  setFile(name: string, path: string): void {
+  setFile(name: string, path: string, stamp?: string): void {
     this.name = name;
     this.path = path;
-    this.viewer.setFile(name, path);
+    this.viewer.setFile(name, path, stamp);
     this.button.title = path;
     this.button.querySelector(".tab-label")!.textContent = name;
   }
@@ -255,7 +255,7 @@ export class Workspace {
     if (!doc) throw new Error("The document is still loading");
     const edited = doc.pdf.annotationStorage.size > 0;
     const data = edited ? await doc.pdf.saveDocument() : doc.data;
-    return { name: doc.name, path: doc.path, data, password: doc.password, page: tab.viewer.currentPage, zoom: tab.viewer.zoom, modified: tab.viewer.modified };
+    return { name: doc.name, path: doc.path, data, password: doc.password, page: tab.viewer.currentPage, zoom: tab.viewer.zoom, modified: tab.viewer.modified, stamp: doc.stamp };
   }
 
   /** Creates a group at `index` and lays the groups out again. */
