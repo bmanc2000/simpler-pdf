@@ -137,6 +137,8 @@ export class App {
         tab.setFile(saved.name, saved.path);
         this.updateTitle();
       }
+      // So the next form edit marks it modified again.
+      doc.pdf.annotationStorage.resetModified();
       tab.viewer.setModified(false);
       this.overlays.toast(`Saved “${tab.name}”`);
       return true;
@@ -147,14 +149,26 @@ export class App {
     }
   }
 
-  /** Before tabs (or the window) close: offers to save documents with unsaved changes. */
-  private async confirmClose(tabs: Tab[]): Promise<boolean> {
+  private closePrompt: Promise<boolean> | null = null;
+
+  /**
+   * Before tabs (or the window) close: offers to save documents with unsaved changes.
+   * While that question is open, further close requests are turned down.
+   */
+  private confirmClose(tabs: Tab[]): Promise<boolean> {
+    if (!tabs.some((tab) => tab.viewer.modified)) return Promise.resolve(true);
+    if (this.closePrompt) return Promise.resolve(false);
+    this.closePrompt = this.askToSave(tabs).finally(() => (this.closePrompt = null));
+    return this.closePrompt;
+  }
+
+  private async askToSave(tabs: Tab[]): Promise<boolean> {
     const modified = tabs.filter((tab) => tab.viewer.modified);
     if (!modified.length) return true;
     const single = modified.length === 1;
     const choice = await this.overlays.choose({
       title: single ? `Save changes to “${modified[0].name}”?` : `Save changes to ${modified.length} documents?`,
-      message: single ? "It has comments that aren’t saved yet." : modified.map((tab) => tab.name).join(", "),
+      message: single ? "It has changes (such as comments) that aren’t saved yet." : modified.map((tab) => tab.name).join(", "),
       choices: [
         { id: "discard", label: "Don’t Save" },
         { id: "cancel", label: "Cancel" },

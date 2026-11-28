@@ -342,15 +342,19 @@ fn xref_kind(bytes: &[u8], offset: usize) -> Option<bool> {
 /// Where the file's last cross-reference section starts: the number after the last
 /// "startxref". (lopdf's own record of it isn't filled in when loading from memory.)
 fn last_startxref(bytes: &[u8]) -> Option<usize> {
-    let tail = &bytes[bytes.len().saturating_sub(4096)..];
-    let at = tail.windows(9).rposition(|w| w == b"startxref")?;
-    let digits: String = tail[at + 9..].iter().skip_while(|b| b.is_ascii_whitespace()).take_while(|b| b.is_ascii_digit()).map(|&b| b as char).collect();
+    // The whole file: some PDFs carry kilobytes of padding or junk after %%EOF.
+    let at = bytes.windows(9).rposition(|w| w == b"startxref")?;
+    let digits: String = bytes[at + 9..].iter().skip_while(|b| b.is_ascii_whitespace()).take_while(|b| b.is_ascii_digit()).map(|&b| b as char).collect();
     digits.parse().ok().filter(|&offset| offset < bytes.len())
 }
 
 impl Update<'_> {
     /// The whole document written anew with the changes, for files whose structure is damaged.
+    /// Refused for signed documents: rewriting would invalidate their signatures.
     fn rewrite(self) -> Result<Vec<u8>, String> {
+        if is_signed(self.doc) {
+            return Err("This PDF is signed but its structure is damaged, so comments can't be added without breaking the signature.".into());
+        }
         let mut doc = self.doc.clone();
         doc.max_id = doc.max_id.max(self.next_id.saturating_sub(1));
         doc.objects.extend(self.objects);
@@ -361,6 +365,17 @@ impl Update<'_> {
         doc.save_to(&mut out).map_err(|e| format!("Couldn't write the PDF: {e}"))?;
         Ok(out)
     }
+}
+
+/// Whether the document has signature fields (/AcroForm /SigFlags with SignaturesExist).
+fn is_signed(doc: &Document) -> bool {
+    let catalog = doc.trailer.get(b"Root").and_then(Object::as_reference).and_then(|id| doc.get_dictionary(id));
+    let form = catalog.and_then(|c| c.get(b"AcroForm")).and_then(|f| match f {
+        Object::Reference(id) => doc.get_dictionary(*id),
+        Object::Dictionary(d) => Ok(d),
+        _ => Err(lopdf::Error::DictType { expected: "Dictionary", found: "other".into() }),
+    });
+    form.and_then(|f| f.get(b"SigFlags")).and_then(Object::as_i64).is_ok_and(|flags| flags & 1 != 0)
 }
 
 /// Runs of consecutive object numbers: (first, count).
@@ -627,6 +642,55 @@ mod tests {
         let doc = Document::load_mem(&updated).unwrap();
         assert_eq!(doc.get_pages().len(), 5);
         assert_eq!(subtype(&page_annots(&doc, 1).last().unwrap().1), "Square");
+    }
+
+    #[test]
+    fn finds_the_cross_reference_section_past_trailing_junk() {
+        let mut padded = sample();
+        padded.extend(std::iter::repeat_n(b' ', 10_000));
+        let updated = apply(&padded, &[Edit::Add(comment(CommentKind::Rectangle))]).unwrap();
+        assert!(updated.starts_with(&padded), "still an incremental update, not a rewrite");
+        assert_chained(&padded, &updated, b"xref");
+    }
+
+    #[test]
+    fn chains_updates_and_keeps_indirect_annots_arrays() {
+        // Pages whose /Annots is an array object of its own, in a file with an xref stream.
+        let mut doc = Document::load_mem(&sample()).unwrap();
+        let page = doc.get_pages()[&1];
+        let annots = doc.get_dictionary(page).unwrap().get(b"Annots").unwrap().clone();
+        let array_id = doc.add_object(annots);
+        doc.get_dictionary_mut(page).unwrap().set("Annots", Object::Reference(array_id));
+        let mut modern = Vec::new();
+        doc.save_with_options(&mut modern, lopdf::SaveOptions::builder().use_object_streams(true).use_xref_streams(true).build()).unwrap();
+        let before = page_annots(&Document::load_mem(&modern).unwrap(), 1).len();
+
+        let first = apply(&modern, &[Edit::Add(comment(CommentKind::Rectangle))]).unwrap();
+        let second = apply(&first, &[Edit::Add(comment(CommentKind::Freehand))]).unwrap();
+        assert_chained(&first, &second, b"/Type /XRef");
+        let doc = Document::load_mem(&second).unwrap();
+        let page = doc.get_pages()[&1];
+        assert!(matches!(doc.get_dictionary(page).unwrap().get(b"Annots"), Ok(Object::Reference(_))), "the page still points at its array");
+        let added: Vec<String> = page_annots(&doc, 1)[before..].iter().map(|(_, d)| subtype(d)).collect();
+        assert_eq!(added, ["Square", "Ink"]);
+    }
+
+    #[test]
+    fn wont_rewrite_a_damaged_signed_document() {
+        let mut doc = Document::load_mem(&sample()).unwrap();
+        let mut form = Dictionary::new();
+        form.set("Fields", Object::Array(vec![]));
+        form.set("SigFlags", 3);
+        let root = doc.trailer.get(b"Root").unwrap().as_reference().unwrap();
+        doc.get_dictionary_mut(root).unwrap().set("AcroForm", Object::Dictionary(form));
+        let mut signed = Vec::new();
+        doc.save_to(&mut signed).unwrap();
+        // Break the offsets, as a text-mode transfer would.
+        let damaged: Vec<u8> = signed.iter().flat_map(|&b| if b == b'\n' { vec![b'\r', b] } else { vec![b] }).collect();
+        let error = apply(&damaged, &[Edit::Add(comment(CommentKind::Rectangle))]).unwrap_err();
+        assert!(error.contains("signed"), "{error}");
+        // Intact, it's an incremental update, which keeps signatures valid.
+        assert!(apply(&signed, &[Edit::Add(comment(CommentKind::Rectangle))]).unwrap().starts_with(&signed));
     }
 
     #[test]

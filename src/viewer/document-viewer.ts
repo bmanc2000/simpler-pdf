@@ -180,9 +180,16 @@ export class DocumentViewer implements Disposable {
   async replaceData(data: Uint8Array): Promise<LoadedDocument> {
     const doc = this.current;
     if (!doc) throw new Error("No document is open");
-    const page = this.currentPage;
-    const scroll = { top: this.container.scrollTop, left: this.container.scrollLeft };
-    return this.open({ name: doc.name, path: doc.path, data, password: doc.password }, { page, zoom: this.zoomValue, modified: true, scroll });
+    const view = { page: this.currentPage, zoom: this.zoomValue, scroll: { top: this.container.scrollTop, left: this.container.scrollLeft } };
+    const wasModified = this.modified;
+    const source = { name: doc.name, path: doc.path, password: doc.password };
+    try {
+      return await this.open({ ...source, data }, { ...view, modified: true });
+    } catch (error) {
+      // Show the document as it was, with its unsaved changes, rather than an empty tab.
+      await this.open({ ...source, data: doc.data }, { ...view, modified: wasModified });
+      throw error;
+    }
   }
 
   /** After Save As: the document now lives at another path. */
@@ -233,6 +240,8 @@ export class DocumentViewer implements Disposable {
 
       this.current = loaded;
       this.setModified(initial.modified ?? false);
+      // Filled-in form fields are changes too.
+      (pdf.annotationStorage as unknown as { onSetModified: (() => void) | null }).onSetModified = () => this.setModified(true);
       this.zoomValue = initial.zoom ?? DEFAULT_ZOOM;
       this.pendingPage = initial.page ?? 0;
       this.pendingScroll = initial.scroll ?? null;

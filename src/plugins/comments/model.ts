@@ -121,6 +121,27 @@ export function buildThreads(comments: DocumentComment[]): DocumentComment[] {
     .sort((a, b) => a.page - b.page || b.rect[3] - a.rect[3] || a.rect[0] - b.rect[0]);
 }
 
+/**
+ * Everything that answers `comment` in its thread, directly or through other
+ * replies (threads list every reply flat under the top-level comment).
+ */
+export function repliesTo(comment: DocumentComment, thread: DocumentComment): DocumentComment[] {
+  if (comment === thread) return thread.replies;
+  const found: DocumentComment[] = [];
+  const ids = new Set([comment.id]);
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const reply of thread.replies) {
+      if (reply.inReplyTo && ids.has(reply.inReplyTo) && !ids.has(reply.id)) {
+        ids.add(reply.id);
+        found.push(reply);
+        grew = true;
+      }
+    }
+  }
+  return found;
+}
+
 export async function collectComments(pdf: PDFDocumentProxy, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<DocumentComment[]> {
   const comments: DocumentComment[] = [];
   for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {

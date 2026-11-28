@@ -35,10 +35,11 @@ struct SaveMeta {
 pub async fn save_pdf(app: AppHandle, request: Request<'_>) -> Result<(), String> {
     let (meta, bytes): (SaveMeta, Vec<u8>) = raw_request(&request)?;
     let path = PathBuf::from(meta.path);
-    if !app.state::<Staging>().is_known(&path) {
-        return Err("Simpler PDF can only save over files it opened. Use Save As.".into());
-    }
-    tauri::async_runtime::spawn_blocking(move || write_atomically(&path, &bytes)).await.map_err(|e| e.to_string())?
+    app.state::<Staging>().check_can_save(&path)?;
+    let target = path.clone();
+    tauri::async_runtime::spawn_blocking(move || write_atomically(&target, &bytes)).await.map_err(|e| e.to_string())??;
+    app.state::<Staging>().remember(&path);
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -71,6 +72,10 @@ pub async fn save_pdf_as(app: AppHandle, window: WebviewWindow, request: Request
     let mut path = file.into_path().map_err(|e| e.to_string())?;
     if path.extension().is_none() {
         path.set_extension("pdf");
+        // The dialog only asked about overwriting the name without ".pdf".
+        if path.exists() {
+            return Err(format!("{} already exists. Choose another name, or include .pdf to replace it.", path.display()));
+        }
     }
     let target = path.clone();
     tauri::async_runtime::spawn_blocking(move || write_atomically(&target, &bytes)).await.map_err(|e| e.to_string())??;
@@ -80,14 +85,24 @@ pub async fn save_pdf_as(app: AppHandle, window: WebviewWindow, request: Request
 }
 
 /// Writes next to the target and renames over it, so a failed save never leaves half a file.
+/// A symbolic link is followed, so the file it points to is the one replaced.
 fn write_atomically(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = path.as_path();
+    if std::fs::metadata(path).is_ok_and(|m| m.permissions().readonly()) {
+        return Err(format!("{} is read-only. Use Save As.", path.display()));
+    }
     let name = path.file_name().ok_or("Not a file name")?.to_string_lossy();
-    let temp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let unique = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let temp = path.with_file_name(format!(".{name}.{}-{unique}.tmp", std::process::id()));
     let result = (|| {
         let mut out = std::fs::File::create(&temp)?;
         std::io::Write::write_all(&mut out, bytes)?;
         out.sync_all()?;
         drop(out);
+        // Keep the mode bits (Unix); Windows only has the read-only flag, checked above.
+        #[cfg(unix)]
         if let Ok(old) = std::fs::metadata(path) {
             std::fs::set_permissions(&temp, old.permissions())?;
         }
@@ -113,6 +128,15 @@ mod tests {
         assert_eq!(std::fs::read(&file).unwrap(), b"new contents");
         assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1, "no temporary file left behind");
         assert!(write_atomically(&dir.join("missing-dir").join("b.pdf"), b"x").is_err());
+        let locked = dir.join("locked.pdf");
+        std::fs::write(&locked, b"old").unwrap();
+        let mut permissions = std::fs::metadata(&locked).unwrap().permissions();
+        permissions.set_readonly(true);
+        std::fs::set_permissions(&locked, permissions.clone()).unwrap();
+        assert!(write_atomically(&locked, b"new").unwrap_err().contains("read-only"));
+        #[allow(clippy::permissions_set_readonly_false)]
+        permissions.set_readonly(false);
+        std::fs::set_permissions(&locked, permissions).unwrap();
         std::fs::remove_dir_all(&dir).ok();
     }
 }

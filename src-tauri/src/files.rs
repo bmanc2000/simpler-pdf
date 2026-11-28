@@ -5,7 +5,7 @@
 //! `take_staged` (an ArrayBuffer, no base64). Each staged entry is taken once.
 
 use serde::Serialize;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -14,8 +14,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub struct Staging {
     next: AtomicU64,
     items: Mutex<HashMap<u64, Vec<u8>>>,
-    /// Files the app read or the user saved to: the only ones Save may overwrite.
-    known: Mutex<HashSet<PathBuf>>,
+    /// Files the app read or the user saved to (the only ones Save may overwrite),
+    /// with their size and modification time then, to notice changes made since.
+    known: Mutex<HashMap<PathBuf, Option<FileStamp>>>,
 }
 
 impl Staging {
@@ -29,12 +30,35 @@ impl Staging {
         self.items.lock().unwrap().remove(&id)
     }
 
+    /// Notes that the app read or wrote `path`, as it is on disk now.
     pub fn remember(&self, path: &Path) {
-        self.known.lock().unwrap().insert(path.to_path_buf());
+        self.known.lock().unwrap().insert(path.to_path_buf(), FileStamp::of(path));
     }
 
-    pub fn is_known(&self, path: &Path) -> bool {
-        self.known.lock().unwrap().contains(path)
+    /// Whether Save may overwrite `path`: a file the app opened or saved, unchanged since.
+    pub fn check_can_save(&self, path: &Path) -> Result<(), String> {
+        match self.known.lock().unwrap().get(path) {
+            None => Err("Simpler PDF can only save over files it opened. Use Save As.".into()),
+            Some(stamp) if *stamp != FileStamp::of(path) => Err(format!(
+                "{} was changed on disk (by another window or app) since it was opened here. Use Save As to keep both versions.",
+                path.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()
+            )),
+            Some(_) => Ok(()),
+        }
+    }
+}
+
+/// A file's size and modification time.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct FileStamp {
+    len: u64,
+    modified: Option<std::time::SystemTime>,
+}
+
+impl FileStamp {
+    pub fn of(path: &Path) -> Option<Self> {
+        let meta = std::fs::metadata(path).ok()?;
+        Some(Self { len: meta.len(), modified: meta.modified().ok() })
     }
 }
 
@@ -125,6 +149,23 @@ mod tests {
         let id = staging.stage(vec![1, 2, 3]);
         assert_eq!(staging.take(id), Some(vec![1, 2, 3]));
         assert_eq!(staging.take(id), None);
+    }
+
+    #[test]
+    fn save_only_overwrites_known_unchanged_files() {
+        let dir = std::env::temp_dir().join(format!("simpler-pdf-known-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.pdf");
+        std::fs::write(&file, b"%PDF-1").unwrap();
+        let staging = Staging::default();
+        assert!(staging.check_can_save(&file).unwrap_err().contains("Save As"), "not opened by the app");
+        read_and_stage(&staging, &file).unwrap();
+        assert_eq!(staging.check_can_save(&file), Ok(()));
+        std::fs::write(&file, b"%PDF-1 changed elsewhere").unwrap();
+        assert!(staging.check_can_save(&file).unwrap_err().contains("changed on disk"));
+        staging.remember(&file);
+        assert_eq!(staging.check_can_save(&file), Ok(()));
+        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

@@ -6,10 +6,10 @@ import { h, svg } from "../../ui/dom";
 import { icons } from "../../ui/icons";
 import type { DocumentViewer } from "../../viewer/document-viewer";
 import type { Tab } from "../../workspace/workspace";
-import { collectComments, formatPdfDate, isReply, SUBTYPE_LABELS, type DocumentComment, type RawAnnotation } from "./model";
+import { collectComments, formatPdfDate, isReply, repliesTo, SUBTYPE_LABELS, type DocumentComment, type RawAnnotation } from "./model";
 import { drawShape, selectedText, type DrawKind, type DrawnShape } from "./tools";
 
-export { buildThreads, collectComments, formatPdfDate, parsePdfDate, parseRef, type DocumentComment } from "./model";
+export { buildThreads, collectComments, formatPdfDate, parsePdfDate, parseRef, repliesTo, type DocumentComment } from "./model";
 
 const AUTHOR_KEY = "simpler-pdf.comments.author";
 
@@ -37,7 +37,8 @@ export const commentsPlugin: Plugin = {
   activate({ host, viewer, workspace, sidebar, events, commands, toolbar, overlays, subscriptions }) {
     let container: HTMLElement | null = null;
     let abort: AbortController | null = null;
-    let busy = false;
+    /** Edits run one after another per tab, each on the bytes the previous one produced. */
+    const queues = new WeakMap<DocumentViewer, Promise<unknown>>();
     let drawing: { kind: DrawKind; stop: Disposable } | null = null;
     const encrypted = new WeakMap<PDFDocumentProxy, Promise<boolean>>();
 
@@ -84,11 +85,19 @@ export const commentsPlugin: Plugin = {
       return name.trim();
     };
 
-    /** Writes edits into the tab's document and shows the result. */
-    const apply = async (tab: Tab, edits: CommentEdit[]): Promise<boolean> => {
+    /** Writes edits into the tab's document and shows the result (after any edits still in progress). */
+    const apply = (tab: Tab, edits: CommentEdit[]): Promise<boolean> => {
+      const previous = queues.get(tab.viewer) ?? Promise.resolve();
+      const next = previous.then(() => applyNow(tab, edits));
+      queues.set(tab.viewer, next.catch(() => {}));
+      return next;
+    };
+    const applyNow = async (tab: Tab, edits: CommentEdit[]): Promise<boolean> => {
       const doc = tab.viewer.document;
-      if (!doc || !host.annotate || busy) return false;
-      busy = true;
+      if (!doc || !host.annotate) {
+        overlays.toast("The document closed before the comment could be added.", "error", 6000);
+        return false;
+      }
       try {
         // Filled-in form fields are kept.
         const base = doc.pdf.annotationStorage.size > 0 ? await doc.pdf.saveDocument() : doc.data;
@@ -100,8 +109,6 @@ export const commentsPlugin: Plugin = {
         console.error(error);
         overlays.toast(`Couldn’t change the comments: ${error instanceof Error ? error.message : String(error)}`, "error", 8000);
         return false;
-      } finally {
-        busy = false;
       }
     };
 
@@ -122,16 +129,23 @@ export const commentsPlugin: Plugin = {
       try {
         const name = tab && (await author());
         if (!tab || !name) return;
-        const contents = await overlays.prompt({
-          title: KIND_LABELS[kind],
-          message: quote ? `Page ${page}: “${quote.length > 120 ? quote.slice(0, 120) + "…" : quote}”` : `Page ${page}`,
-          multiline: true,
-          required: true,
-          placeholder: "Write a comment… (Ctrl+Enter to add it)",
-          confirmLabel: "Comment",
-        });
-        if (!contents?.trim()) return;
-        if (await apply(tab, [{ ...newComment(page, kind, contents.trim(), name), ...geometry } as CommentEdit])) sidebar.open("comments");
+        let contents: string | null = "";
+        for (;;) {
+          contents = await overlays.prompt({
+            title: KIND_LABELS[kind],
+            value: contents,
+            message: quote ? `Page ${page}: “${quote.length > 120 ? quote.slice(0, 120) + "…" : quote}”` : `Page ${page}`,
+            multiline: true,
+            required: true,
+            placeholder: "Write a comment… (Ctrl+Enter to add it)",
+            confirmLabel: "Comment",
+          });
+          if (!contents?.trim()) return;
+          if (await apply(tab, [{ ...newComment(page, kind, contents.trim(), name), ...geometry } as CommentEdit])) break;
+          // It failed (the reason is shown): offer the text again rather than lose it.
+          if (!tab.viewer.document || !workspace.tabs.includes(tab)) return;
+        }
+        sidebar.open("comments");
       } finally {
         preview?.remove();
       }
@@ -177,11 +191,12 @@ export const commentsPlugin: Plugin = {
       return apply(tab, [{ ...newComment(thread.page, "reply", text, name), rect: thread.rect, inReplyTo: thread.ref }]);
     };
 
-    const remove = async (comment: DocumentComment) => {
+    const remove = async (comment: DocumentComment, thread: DocumentComment) => {
       const tab = workspace.activeTab;
       if (!tab || !(await ensureWritable())) return;
-      const all = [comment, ...comment.replies].filter((c) => c.ref);
-      const replies = comment.replies.length;
+      const answers = repliesTo(comment, thread);
+      const all = [comment, ...answers].filter((c) => c.ref);
+      const replies = answers.length;
       const choice = await overlays.choose({
         title: comment.inReplyTo ? "Delete this reply?" : "Delete this comment?",
         message: replies ? `Its ${replies === 1 ? "reply goes" : `${replies} replies go`} too.` : undefined,
@@ -318,7 +333,7 @@ export const commentsPlugin: Plugin = {
       const deleteButton = h("button", { type: "button", class: "spdf-link spdf-link-danger", "data-action": "delete" }, "Delete");
       deleteButton.addEventListener("click", (event) => {
         event.stopPropagation();
-        void remove(comment);
+        void remove(comment, thread);
       });
       row.append(deleteButton);
       return row;

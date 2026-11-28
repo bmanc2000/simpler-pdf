@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildThreads, formatPdfDate, parsePdfDate, parseRef, type DocumentComment } from "../../src/plugins/comments";
+import { buildThreads, formatPdfDate, parsePdfDate, parseRef, repliesTo, type DocumentComment } from "../../src/plugins/comments";
 import { freehandOutline, lineBoxes, smoothClosedPath, thinOut } from "../../src/plugins/comments/geometry";
 
 describe("parsePdfDate", () => {
@@ -58,6 +58,16 @@ describe("buildThreads", () => {
     expect(threads.map((t) => t.id)).toContain("1R");
     expect(threads.map((t) => t.id)).not.toContain("3R");
     expect(threads.flatMap((t) => [t.id, ...t.replies.map((r) => r.id)]).sort()).toEqual(["1R", "2R", "4R", "5R"]);
+  });
+});
+
+describe("repliesTo", () => {
+  it("finds a reply's own answers, however deep, but not its siblings", () => {
+    const c = (id: string, inReplyTo?: string): DocumentComment => ({ id, ref: parseRef(id), page: 1, subtype: "Text", author: "", contents: id, rect: [0, 0, 1, 1], replies: [], inReplyTo });
+    const [thread] = buildThreads([c("1R"), c("2R", "1R"), c("3R", "2R"), c("4R", "3R"), c("5R", "1R")]);
+    const reply = thread.replies.find((r) => r.id === "2R")!;
+    expect(repliesTo(reply, thread).map((r) => r.id).sort()).toEqual(["3R", "4R"]);
+    expect(repliesTo(thread, thread)).toHaveLength(4);
   });
 });
 

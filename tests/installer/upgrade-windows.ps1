@@ -67,7 +67,8 @@ Stop-Process -Id $app.Id -Force
 
 # And uninstalls cleanly.
 $uninstaller = Join-Path $folder "uninstall.exe"
-Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait
+$removal = Start-Process -FilePath $uninstaller -ArgumentList "/S" -Wait -PassThru
+Assert ($removal.ExitCode -eq 0) "the uninstaller succeeds (exit code $($removal.ExitCode))"
 Start-Sleep -Seconds 3
 Assert ((Get-Installs).Count -eq 0) "uninstalling removes it"
 Write-Host "Upgrade from $oldVersion to ${Version}: all checks passed."
