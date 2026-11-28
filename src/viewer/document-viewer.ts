@@ -193,7 +193,7 @@ export class DocumentViewer implements Disposable {
       return await this.open({ ...source, data }, { ...view, modified: true });
     } catch (error) {
       // Show the document as it was, with its unsaved changes, rather than an empty tab.
-      await this.open({ ...source, data: previous ?? doc.data }, { ...view, modified: wasModified || !!previous });
+      await this.open({ ...source, data: previous ?? doc.data }, { ...view, modified: wasModified || (!!previous && previous !== doc.data) });
       throw error;
     }
   }
