@@ -1,6 +1,6 @@
 [package]
 name = "simpler-pdf"
-version = "1.0.0"
+version = "1.1.0"
 description = "A small, fast PDF reader"
 edition = "2024"
 license = "MIT"
@@ -28,6 +28,8 @@ rustls = { version = "0.23", default-features = false, features = ["ring", "std"
 keyring = "4"
 base64 = "0.23"
 sha2 = "0.11"
+# Comments: reading PDFs to append annotations in an incremental update (see src/annotate.rs).
+lopdf = { version = "0.47", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
 # Printing through the WebView2 COM API; the same versions wry already uses.

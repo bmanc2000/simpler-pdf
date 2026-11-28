@@ -1,0 +1,2 @@
+# PDFs are binary: line-ending conversion would break their byte offsets.
+*.pdf binary

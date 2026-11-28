@@ -11,6 +11,7 @@ import { ActiveViewer } from "./workspace/active-viewer";
 import { Workspace, type DropTarget, type Tab } from "./workspace/workspace";
 
 const APP_NAME = "Simpler PDF";
+export const RELEASES_URL = "https://github.com/bmanc2000/simpler-pdf/releases";
 
 function requireElement<T extends HTMLElement>(root: ParentNode, selector: string): T {
   const element = root.querySelector<T>(selector);
@@ -77,6 +78,8 @@ export class App {
     this.disposables.add(host.onCommand((id) => void this.commands.execute(id)));
     this.disposables.add(host.onTabAdopted((payload) => void this.openFile(payload, payload)));
     this.disposables.add(host.onTabRequested((tabId) => this.handOver(tabId)));
+    this.workspace.closeGuard = (tabs) => this.confirmClose(tabs);
+    if (host.onCloseRequested) this.disposables.add(host.onCloseRequested(() => this.confirmClose(this.workspace.tabs)));
     this.setupDragAndDrop(root);
     requireElement<HTMLButtonElement>(root, "#welcomeOpen").addEventListener("click", () => void this.commands.execute("file.open"));
   }
@@ -108,8 +111,8 @@ export class App {
       let group = target?.group;
       if (target?.split) group = this.workspace.addGroup(this.workspace.groups.indexOf(target.group) + (target.split === "right" ? 1 : 0));
       return await this.workspace.open(
-        { name: file.name, path: file.path, data: file.data, password: state.password },
-        { group, index: target?.split ? 0 : target?.index, page: state.page, zoom: state.zoom as ZoomValue | undefined },
+        { name: file.name, path: file.path, data: file.data, password: state.password, stamp: file.stamp },
+        { group, index: target?.split ? 0 : target?.index, page: state.page, zoom: state.zoom as ZoomValue | undefined, modified: state.modified },
       );
     } catch (error) {
       if (error instanceof OpenCancelledError) return undefined;
@@ -117,6 +120,70 @@ export class App {
       this.overlays.toast(`Could not open “${file.name}”: ${(error as Error).message}`, "error", 6000);
       return undefined;
     }
+  }
+
+  /** Saves the tab's document to its file (or asks where, if it has none). Resolves to whether it was saved. */
+  async save(tab: Tab, as = false): Promise<boolean> {
+    const doc = tab.viewer.document;
+    if (!doc) return false;
+    try {
+      // Filled-in form fields are kept too.
+      const data = doc.pdf.annotationStorage.size > 0 ? await doc.pdf.saveDocument() : doc.data;
+      if (!as && doc.path && this.host.saveFile) {
+        doc.stamp = await this.host.saveFile(doc.path, data, doc.stamp);
+      } else {
+        const saved = await this.host.saveFileAs?.(doc.name, data, doc.path);
+        if (!saved) return false;
+        tab.setFile(saved.name, saved.path, saved.stamp);
+        this.updateTitle();
+      }
+      // So the next form edit marks it modified again.
+      doc.pdf.annotationStorage.resetModified();
+      tab.viewer.setModified(false);
+      this.overlays.toast(`Saved “${tab.name}”`);
+      return true;
+    } catch (error) {
+      console.error(error);
+      this.overlays.toast(`Could not save “${tab.name}”: ${error instanceof Error ? error.message : String(error)}`, "error", 8000);
+      return false;
+    }
+  }
+
+  private closePrompt: Promise<boolean> | null = null;
+
+  /**
+   * Before tabs (or the window) close: offers to save documents with unsaved changes.
+   * While that question is open, further close requests are turned down.
+   */
+  private confirmClose(tabs: Tab[]): Promise<boolean> {
+    if (!tabs.some((tab) => tab.viewer.modified)) return Promise.resolve(true);
+    if (this.closePrompt) return Promise.resolve(false);
+    this.closePrompt = this.askToSave(tabs).finally(() => (this.closePrompt = null));
+    return this.closePrompt;
+  }
+
+  private async askToSave(tabs: Tab[]): Promise<boolean> {
+    const modified = tabs.filter((tab) => tab.viewer.modified);
+    if (!modified.length) return true;
+    const single = modified.length === 1;
+    const choice = await this.overlays.choose({
+      title: single ? `Save changes to “${modified[0].name}”?` : `Save changes to ${modified.length} documents?`,
+      message: single ? "It has changes (such as comments) that aren’t saved yet." : modified.map((tab) => tab.name).join(", "),
+      choices: [
+        { id: "discard", label: "Don’t Save" },
+        { id: "cancel", label: "Cancel" },
+        { id: "save", label: "Save", primary: true },
+      ],
+      cancelId: "cancel",
+    });
+    if (choice === "cancel") return false;
+    if (choice === "save") {
+      for (const tab of modified) {
+        this.workspace.activate(tab);
+        if (!(await this.save(tab))) return false;
+      }
+    }
+    return true;
   }
 
   /** Gives one of this window's tabs to another window, then closes it here. */
@@ -151,6 +218,13 @@ export class App {
             this.activeViewerSubscriptions.add(tab.viewer.events.on(name, (payload) => this.events.emit(name, payload as never)));
           }
           this.activeViewerSubscriptions.add(tab.viewer.events.on("document:loaded", () => this.updateTitle()));
+          this.activeViewerSubscriptions.add(
+            tab.viewer.events.on("document:modified", (payload) => {
+              this.events.emit("document:modified", payload);
+              this.updateTitle();
+              this.toolbar.refresh();
+            }),
+          );
         }
         this.events.emit("viewer:changed", { viewer: tab?.viewer ?? null });
         this.updateTitle();
@@ -180,7 +254,7 @@ export class App {
 
   private updateTitle(): void {
     const tab = this.workspace.activeTab;
-    this.host.setTitle(tab ? `${tab.title} — ${APP_NAME}` : APP_NAME);
+    this.host.setTitle(tab ? `${tab.viewer.modified ? "• " : ""}${tab.title} — ${APP_NAME}` : APP_NAME);
   }
 
   private showTabMenu(tab: Tab, x: number, y: number): void {
@@ -188,8 +262,8 @@ export class App {
     const others = workspace.tabs.filter((t) => t !== tab);
     const otherGroup = workspace.groups.find((g) => g !== tab.group);
     this.overlays.contextMenu(x, y, [
-      { label: "Close", run: () => workspace.close(tab) },
-      { label: "Close Others", disabled: !others.length, run: () => others.forEach((t) => workspace.close(t)) },
+      { label: "Close", run: () => void workspace.requestClose(tab) },
+      { label: "Close Others", disabled: !others.length, run: () => void workspace.requestClose(...others) },
       "separator",
       { label: "Split Right", disabled: tab.group.tabs.length < 2, run: () => workspace.split(tab, "right") },
       { label: "Move to Other Side", disabled: !otherGroup, run: () => otherGroup && workspace.move(tab, otherGroup, otherGroup.tabs.length) },
@@ -215,7 +289,35 @@ export class App {
         for (const file of await this.host.openFileDialog()) await this.openFile(file);
       },
     });
-    this.commands.register({ id: "file.close", title: "Close Tab", keybindings: ["Mod+W", "Mod+F4"], isEnabled: hasTab, run: () => workspace.close(workspace.activeTab!) });
+    this.commands.register({ id: "file.close", title: "Close Tab", keybindings: ["Mod+W", "Mod+F4"], isEnabled: hasTab, run: () => void workspace.requestClose(workspace.activeTab!) });
+    const canSave = () => !!workspace.activeTab?.viewer.document && !!this.host.saveFileAs;
+    this.commands.register({
+      id: "file.save",
+      title: "Save",
+      keybindings: ["Mod+S"],
+      allowInInput: true,
+      isEnabled: () => canSave() && !!workspace.activeTab?.viewer.modified,
+      run: () => void this.save(workspace.activeTab!),
+    });
+    this.commands.register({ id: "file.saveAs", title: "Save As…", keybindings: ["Shift+Mod+S"], allowInInput: true, isEnabled: canSave, run: () => void this.save(workspace.activeTab!, true) });
+    this.commands.register({
+      id: "app.checkForUpdates",
+      title: "Check for Updates…",
+      run: async () => {
+        const version = (await this.host.appVersion?.().catch(() => null)) ?? null;
+        const choice = await this.overlays.choose({
+          title: version ? `Simpler PDF ${version}` : "Simpler PDF",
+          message:
+            "New versions are published on the Releases page. Download the installer for your system and run it: it replaces the installed version and keeps your settings.",
+          choices: [
+            { id: "close", label: "Close" },
+            { id: "open", label: "Open Releases Page", primary: true },
+          ],
+          cancelId: "close",
+        });
+        if (choice === "open") await this.host.openExternal?.(RELEASES_URL);
+      },
+    });
     this.commands.register({ id: "tab.next", title: "Next Tab", keybindings: ["Ctrl+Tab", "Ctrl+PageDown"], allowInInput: true, isEnabled: hasTab, run: () => cycle(1) });
     this.commands.register({ id: "tab.previous", title: "Previous Tab", keybindings: ["Shift+Ctrl+Tab", "Ctrl+PageUp"], allowInInput: true, isEnabled: hasTab, run: () => cycle(-1) });
     this.commands.register({

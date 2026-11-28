@@ -1,5 +1,5 @@
 import { toDisposable } from "../core/disposable";
-import type { Host, OpenedFile, PrinterInfo, TabPayload } from "./types";
+import type { Host, OpenedFile, PrinterInfo, SavedFile, TabPayload } from "./types";
 
 /** Runs the viewer in a regular browser (used for development and tests). */
 export class WebHost implements Host {
@@ -83,5 +83,14 @@ export class WebHost implements Host {
 
   closeWindow() {
     window.close();
+  }
+
+  /** Browsers can't write files: this downloads a copy. */
+  async saveFileAs(name: string, data: Uint8Array): Promise<SavedFile | null> {
+    const url = URL.createObjectURL(new Blob([data.slice()], { type: "application/pdf" }));
+    const link = Object.assign(document.createElement("a"), { href: url, download: name });
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+    return null;
   }
 }

@@ -34,6 +34,8 @@ export interface OpenOptions {
   index?: number;
   page?: number;
   zoom?: ZoomValue;
+  /** The bytes hold unsaved changes (a tab moved from another window). */
+  modified?: boolean;
 }
 
 let nextId = 1;
@@ -44,8 +46,8 @@ export class Tab {
   readonly viewer: DocumentViewer;
   readonly element: HTMLDivElement;
   readonly button: HTMLDivElement;
-  readonly name: string;
-  readonly path?: string;
+  name: string;
+  path?: string;
 
   constructor(
     public group: Group,
@@ -70,6 +72,15 @@ export class Tab {
 
   get title(): string {
     return this.viewer.document?.title ?? this.name;
+  }
+
+  /** After Save As: the tab's document now lives at another path. */
+  setFile(name: string, path: string, stamp?: string): void {
+    this.name = name;
+    this.path = path;
+    this.viewer.setFile(name, path, stamp);
+    this.button.title = path;
+    this.button.querySelector(".tab-label")!.textContent = name;
   }
 }
 
@@ -107,6 +118,8 @@ export class Workspace {
   windowId = 0;
   private focused: Group;
   private draggedTab: Tab | null = null;
+  /** Asked before the user closes tabs (e.g. to save changes); resolve false to keep them. */
+  closeGuard: ((tabs: Tab[]) => Promise<boolean>) | null = null;
 
   constructor(
     readonly element: HTMLElement,
@@ -148,7 +161,7 @@ export class Workspace {
     this.activate(tab);
     this.events.emit("tabs:changed", {});
     try {
-      await tab.viewer.open(source, { page: options.page, zoom: options.zoom });
+      await tab.viewer.open(source, { page: options.page, zoom: options.zoom, modified: options.modified });
       this.updateLabel(tab);
       return tab;
     } catch (error) {
@@ -188,6 +201,14 @@ export class Workspace {
     this.removeGroupIfEmpty(group);
     this.emitActive();
     this.events.emit("tabs:changed", {});
+  }
+
+  /** Closes tabs the way the user does: the close guard may keep them open. Resolves to whether they closed. */
+  async requestClose(...tabs: Tab[]): Promise<boolean> {
+    if (!tabs.length) return true;
+    if (this.closeGuard && !(await this.closeGuard(tabs))) return false;
+    for (const tab of tabs) this.close(tab);
+    return true;
   }
 
   /** Moves a tab to another position or group; the live viewer moves with it (no reload). */
@@ -234,7 +255,7 @@ export class Workspace {
     if (!doc) throw new Error("The document is still loading");
     const edited = doc.pdf.annotationStorage.size > 0;
     const data = edited ? await doc.pdf.saveDocument() : doc.data;
-    return { name: doc.name, path: doc.path, data, password: doc.password, page: tab.viewer.currentPage, zoom: tab.viewer.zoom };
+    return { name: doc.name, path: doc.path, data, password: doc.password, page: tab.viewer.currentPage, zoom: tab.viewer.zoom, modified: tab.viewer.modified, stamp: doc.stamp };
   }
 
   /** Creates a group at `index` and lays the groups out again. */
@@ -321,15 +342,16 @@ export class Workspace {
 
   private wireTab(tab: Tab): void {
     const { button } = tab;
+    tab.viewer.events.on("document:modified", ({ modified }) => button.classList.toggle("tab-modified", modified));
     button.addEventListener("mousedown", (event) => {
       if (event.button === 1) event.preventDefault(); // no autoscroll on middle click
     });
     button.addEventListener("click", (event) => {
-      if ((event.target as Element).closest(".tab-close")) this.close(tab);
+      if ((event.target as Element).closest(".tab-close")) void this.requestClose(tab);
       else this.activate(tab);
     });
     button.addEventListener("auxclick", (event) => {
-      if (event.button === 1) this.close(tab);
+      if (event.button === 1) void this.requestClose(tab);
     });
     button.addEventListener("contextmenu", (event) => {
       event.preventDefault();

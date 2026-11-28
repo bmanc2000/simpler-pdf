@@ -6,11 +6,15 @@ export interface OpenedFile {
   /** Absolute path on disk, when the host knows it. */
   path?: string;
   data: Uint8Array;
+  /** The file's state on disk when it was read (opaque); Save hands it back to detect changes made elsewhere since. */
+  stamp?: string;
 }
 
 /** Everything needed to recreate a tab elsewhere (another group or window). */
 export interface TabPayload extends OpenedFile {
   password?: string;
+  /** The bytes hold changes (e.g. new comments) that aren't saved to disk yet. */
+  modified?: boolean;
   page?: number;
   /** A ZoomValue: a preset name such as "page-width", or a numeric scale. */
   zoom?: string | number;
@@ -42,6 +46,46 @@ export interface PrintJobOptions {
   showSystemDialog?: boolean;
   /** Paper size in microns (1/1000 mm), as Chromium expects. */
   pageSize: { width: number; height: number };
+}
+
+/** An annotation reference as pdf.js reports it ("12R" is { num: 12, gen: 0 }). */
+export interface PdfRef {
+  num: number;
+  gen: number;
+}
+
+export type CommentKind = "highlight" | "rectangle" | "freehand" | "reply";
+
+/** A change to a document's comments; coordinates are PDF user space of the page. */
+export type CommentEdit =
+  | {
+      op: "add";
+      /** 1-based. */
+      page: number;
+      kind: CommentKind;
+      contents: string;
+      author: string;
+      /** A PDF date string, e.g. "D:20261127120000+01'00'". */
+      date: string;
+      /** A unique name for the annotation (/NM). */
+      id: string;
+      /** RGB, 0..1. */
+      color: [number, number, number];
+      /** highlight: per line x1 y1 x2 y2 x3 y3 x4 y4 = top left, top right, bottom left, bottom right. */
+      quads?: number[][];
+      /** rectangle: the area; reply: the answered comment's rectangle. [x1, y1, x2, y2]. */
+      rect?: number[];
+      /** freehand: the outline, [x, y] per point. */
+      path?: number[][];
+      /** reply: the comment it answers. */
+      inReplyTo?: PdfRef;
+    }
+  | { op: "delete"; page: number; refs: PdfRef[] };
+
+export interface SavedFile {
+  name: string;
+  path: string;
+  stamp?: string;
 }
 
 /**
@@ -89,6 +133,19 @@ export interface Host {
   defaultViewerStatus?(): Promise<DefaultViewerStatus>;
   /** Make it the default (or open the OS page where the user can); resolves to the new status. */
   makeDefaultViewer?(): Promise<DefaultViewerStatus>;
+  /** Applies comment edits to a PDF and resolves to the updated bytes; only the desktop app can. */
+  annotate?(data: Uint8Array, edits: CommentEdit[]): Promise<Uint8Array>;
+  /**
+   * Overwrites a file this app opened (or saved) at `path`, unless it changed on disk since
+   * `stamp` (the document's OpenedFile/SavedFile stamp). Resolves to the new stamp.
+   */
+  saveFile?(path: string, data: Uint8Array, stamp?: string): Promise<string | undefined>;
+  /** Asks where to save, then saves; null if the user cancelled. */
+  saveFileAs?(name: string, data: Uint8Array, path?: string): Promise<SavedFile | null>;
+  /** Asked before the window closes; resolve false to keep it open. */
+  onCloseRequested?(guard: () => Promise<boolean>): Disposable;
+  /** The installed app's version, e.g. "1.1.0". */
+  appVersion?(): Promise<string>;
 }
 
 export interface DefaultViewerStatus {
