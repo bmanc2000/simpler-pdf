@@ -117,6 +117,61 @@ describe("comments", () => {
     assert.equal(await count('.annotationLayer section[hidden][data-annotation-id]') >= 1, true);
   });
 
+  it("draws comments in the chosen color, hides them, and moves between them", async () => {
+    await start(file);
+    await waitFor(() => document.querySelectorAll('.page[data-page-number="1"] .spdf-comment-overlay .spdf-shape').length >= 3, [], "the comments drawn on page 1");
+    await browser.pause(500);
+
+    // The app draws them; pdf.js leaves them out of the page image (no red rectangle border in the canvas).
+    const pixel = await browser.execute(() => {
+      const shape = document.querySelector(".spdf-shape-area");
+      const canvas = document.querySelector('.page[data-page-number="1"] canvas');
+      const box = shape.getBoundingClientRect();
+      const area = canvas.getBoundingClientRect();
+      const scale = canvas.width / area.width;
+      const [x, y] = [Math.round((box.left - area.left + 1) * scale), Math.round((box.top + box.height / 2 - area.top) * scale)];
+      return [...canvas.getContext("2d").getImageData(x - 2, y, 5, 1).data];
+    });
+    for (let i = 0; i < pixel.length; i += 4) assert.ok(!(pixel[i] > 180 && pixel[i + 1] < 90 && pixel[i + 2] < 90), `red border pixel in the canvas: ${pixel}`);
+
+    // Color: an app setting.
+    await $(".spdf-color-button").click();
+    await $('.spdf-swatch[aria-label="Blue"]').click();
+    assert.equal(await browser.execute(() => getComputedStyle(document.querySelector(".spdf-shape-area")).fill), "rgb(77, 171, 247)");
+    assert.equal(await browser.execute(() => getComputedStyle(document.querySelector(".spdf-shape-area")).stroke), "rgb(42, 94, 136)");
+    assert.equal(await browser.execute(() => localStorage.getItem("simpler-pdf.comments.color")), "#4dabf7");
+    await screenshot("23-comments-blue");
+
+    // Ctrl+Down / Ctrl+Up go from comment to comment.
+    const selectedText = () => browser.execute(() => document.querySelector(".comment-card.spdf-card-selected .comment-text")?.textContent ?? null);
+    await press("Control", "ArrowDown");
+    await waitFor(() => !!document.querySelector(".comment-card.spdf-card-selected"), [], "a selected comment");
+    const first = await selectedText();
+    await press("Control", "ArrowDown");
+    await waitFor((first) => document.querySelector(".comment-card.spdf-card-selected .comment-text")?.textContent !== first, [first], "the next comment");
+    const second = await selectedText();
+    await press("Control", "ArrowUp");
+    await waitFor((first) => document.querySelector(".comment-card.spdf-card-selected .comment-text")?.textContent === first, [first], "back to the first comment");
+    await $(".spdf-comment-tools [aria-label='Next Comment']").click();
+    await waitFor((second) => document.querySelector(".comment-card.spdf-card-selected .comment-text")?.textContent === second, [second], "the Next button");
+    await waitFor(() => document.querySelectorAll(".spdf-shape-selected").length === 1 || !document.querySelector(".comment-card.spdf-card-selected [data-annotation]"), [], "the comment marked on the page");
+
+    // Hidden: nothing drawn, navigation off.
+    await $(".spdf-comment-tools [aria-label='Hide Comments']").click();
+    assert.equal(await browser.execute(() => getComputedStyle(document.querySelector(".spdf-comment-overlay")).visibility), "hidden");
+    assert.equal(await browser.execute(() => document.querySelector(".spdf-comment-tools [aria-label='Next Comment']").disabled), true);
+    await press("Control", "ArrowDown");
+    assert.equal(await selectedText(), second);
+    await browser.pause(800);
+    await screenshot("24-comments-hidden");
+    await $(".spdf-comment-tools [aria-label='Show Comments']").click();
+    assert.equal(await browser.execute(() => getComputedStyle(document.querySelector(".spdf-comment-overlay")).visibility), "visible");
+    await browser.execute(() => {
+      localStorage.removeItem("simpler-pdf.comments.color");
+      localStorage.removeItem("simpler-pdf.comments.visible");
+    });
+  });
+
   it("deletes a comment with its replies, and asks before closing with unsaved changes", async () => {
     await start(file);
     await browser.execute(() => window.simplePdfApp.sidebar.open("comments"));

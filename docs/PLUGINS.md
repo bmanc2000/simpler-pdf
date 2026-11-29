@@ -136,6 +136,17 @@ document reloads at the same page, zoom and scroll position and counts as
 *modified* (`document:modified` fires, the tab shows a dot) until the user
 saves it with `file.save` / `file.saveAs`; closing it first asks to save.
 
+## Changing how pages are drawn
+
+`addDocumentPreparer(prepare)` (from `src/viewer/document-viewer.ts`) runs
+`prepare(pdf, viewer)` for every document any tab opens, after it loads and
+before its pages are shown; the document waits for it, so keep it quick. The
+comments plugin uses it to tell pdf.js which annotations to leave out of the
+page images (it draws them itself, in an SVG layer on each page's
+`.canvasWrapper`). After changing such a decision, `viewer.current.redrawPages()`
+draws every page again. `viewer.current.revealArea(page, [x1, y1, x2, y2])`
+scrolls an area of a page into view.
+
 ## Working with tabs
 
 Most plugins only need `viewer` and `events`. Because events come from the
