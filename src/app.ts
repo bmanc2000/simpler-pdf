@@ -1,8 +1,10 @@
-import { CommandRegistry, KeybindingService } from "./core/commands";
+import { CommandRegistry, formatKeybinding, KeybindingService } from "./core/commands";
 import { DisposableStore } from "./core/disposable";
 import { EventBus } from "./core/event-bus";
 import { PluginManager, type AppEvents, type Plugin, type PluginContext } from "./core/plugin";
 import type { Host, OpenedFile, TabPayload } from "./host";
+import { showAbout } from "./ui/about";
+import { brandMark } from "./ui/brand";
 import { Overlays } from "./ui/overlays";
 import { Sidebar } from "./ui/sidebar";
 import { Toolbar } from "./ui/toolbar";
@@ -82,6 +84,9 @@ export class App {
     if (host.onCloseRequested) this.disposables.add(host.onCloseRequested(() => this.confirmClose(this.workspace.tabs)));
     this.setupDragAndDrop(root);
     requireElement<HTMLButtonElement>(root, "#welcomeOpen").addEventListener("click", () => void this.commands.execute("file.open"));
+    requireElement<HTMLButtonElement>(root, "#welcomeAbout").addEventListener("click", () => void this.commands.execute("app.about"));
+    requireElement(root, "#welcomeMark").replaceWith(brandMark(88, "brand-mark welcome-mark"));
+    requireElement(root, "#welcomeShortcut").textContent = formatKeybinding("Mod+O", host.isMac);
   }
 
   use(...plugins: Plugin[]): this {
@@ -318,6 +323,14 @@ export class App {
         if (choice === "open") await this.host.openExternal?.(RELEASES_URL);
       },
     });
+    const about = async (licenses: boolean) =>
+      showAbout(document.body, {
+        version: (await this.host.appVersion?.().catch(() => null)) ?? null,
+        openExternal: this.host.openExternal ? (url) => this.host.openExternal!(url) : undefined,
+        licenses,
+      });
+    this.commands.register({ id: "app.about", title: "About Simpler PDF", run: () => about(false) });
+    this.commands.register({ id: "app.licenses", title: "Third-Party Licenses", run: () => about(true) });
     this.commands.register({ id: "tab.next", title: "Next Tab", keybindings: ["Ctrl+Tab", "Ctrl+PageDown"], allowInInput: true, isEnabled: hasTab, run: () => cycle(1) });
     this.commands.register({ id: "tab.previous", title: "Previous Tab", keybindings: ["Shift+Ctrl+Tab", "Ctrl+PageUp"], allowInInput: true, isEnabled: hasTab, run: () => cycle(-1) });
     this.commands.register({

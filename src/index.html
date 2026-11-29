@@ -19,9 +19,16 @@
           <div id="groups" class="groups"></div>
           <section id="welcome" class="welcome">
             <div class="welcome-card">
-              <h1>Simpler PDF</h1>
-              <p>Open a PDF or drop one anywhere in this window.</p>
-              <button id="welcomeOpen" type="button" class="button button-primary">Open PDF…</button>
+              <span id="welcomeMark"></span>
+              <div class="welcome-heading">
+                <h1 class="wordmark" aria-label="Simpler PDF"><span class="wordmark-name">simpler</span><span class="wordmark-pdf">pdf</span></h1>
+                <p>Open a PDF, or drop one anywhere in this window.</p>
+              </div>
+              <div class="welcome-drop">
+                <button id="welcomeOpen" type="button" class="button button-primary button-large">Open PDF…</button>
+                <span class="welcome-hint">or press <kbd id="welcomeShortcut">Ctrl+O</kbd></span>
+              </div>
+              <button id="welcomeAbout" type="button" class="about-link welcome-about">About Simpler PDF</button>
             </div>
           </section>
         </main>

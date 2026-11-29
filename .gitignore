@@ -2,6 +2,8 @@ node_modules/
 dist/
 release/
 public/pdfjs/
+public/THIRD_PARTY_NOTICES.txt
+public/LICENSE.txt
 *.log
 .DS_Store
 tests/e2e/artifacts/
