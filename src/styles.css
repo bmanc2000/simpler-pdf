@@ -1,42 +1,52 @@
 :root {
   color-scheme: light dark;
-  --toolbar-height: 44px;
-  --sidebar-width: 260px;
+  --toolbar-height: 56px;
+  --sidebar-width: 220px;
+  --gutter: 10px;
 
-  --bg-chrome: #f6f6f7;
-  --bg-sidebar: #fbfbfc;
-  --bg-canvas: #8a8d93;
+  /* Jade teal (see src/ui/brand.ts). */
+  --bg-chrome: #f1f7f6;
+  --bg-sidebar: #f1f7f6;
+  --bg-canvas: #dde8e6;
   --bg-elevated: #ffffff;
-  --bg-hover: rgba(0, 0, 0, 0.06);
-  --bg-active: rgba(0, 0, 0, 0.1);
-  --border: #d9d9de;
-  --text: #1d1d20;
-  --text-muted: #6a6a73;
-  --accent: #2563eb;
+  --bg-segment: #e3edeb;
+  --bg-hover: rgba(11, 37, 35, 0.06);
+  --bg-active: rgba(11, 37, 35, 0.1);
+  --border: #d4e1df;
+  --text: #12201f;
+  --text-muted: #4f625f;
+  --accent: #0e7468;
   --accent-contrast: #ffffff;
-  --accent-soft: rgba(37, 99, 235, 0.14);
+  --accent-soft: #d5eeea;
+  --highlight: #c8ece6;
   --danger: #c62828;
-  --shadow: 0 8px 28px rgba(0, 0, 0, 0.22);
-  --radius: 6px;
-  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
+  --shadow: 0 2px 6px rgba(11, 37, 35, 0.08), 0 16px 40px rgba(11, 37, 35, 0.18);
+  --page-shadow: 0 1px 2px rgba(11, 37, 35, 0.08), 0 10px 30px rgba(11, 37, 35, 0.12);
+  --radius: 10px;
+  --radius-small: 8px;
+  --radius-large: 16px;
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", sans-serif;
 }
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --bg-chrome: #2b2c30;
-    --bg-sidebar: #242528;
-    --bg-canvas: #3b3d41;
-    --bg-elevated: #323338;
-    --bg-hover: rgba(255, 255, 255, 0.07);
-    --bg-active: rgba(255, 255, 255, 0.12);
-    --border: #42444a;
-    --text: #ececef;
-    --text-muted: #a2a3ab;
-    --accent: #6ea0ff;
-    --accent-contrast: #0e1526;
-    --accent-soft: rgba(110, 160, 255, 0.18);
+    --bg-chrome: #111917;
+    --bg-sidebar: #111917;
+    --bg-canvas: #0a0f0e;
+    --bg-elevated: #1a2422;
+    --bg-segment: #212c2a;
+    --bg-hover: rgba(227, 237, 235, 0.07);
+    --bg-active: rgba(227, 237, 235, 0.12);
+    --border: #263331;
+    --text: #e3edeb;
+    --text-muted: #97aaa7;
+    --accent: #3cc2b0;
+    --accent-contrast: #062421;
+    --accent-soft: #133a36;
+    --highlight: #b6e3dc;
     --danger: #ff7b7b;
-    --shadow: 0 8px 28px rgba(0, 0, 0, 0.5);
+    --shadow: 0 2px 6px rgba(0, 0, 0, 0.4), 0 16px 40px rgba(0, 0, 0, 0.55);
+    --page-shadow: 0 1px 2px rgba(0, 0, 0, 0.4), 0 10px 30px rgba(0, 0, 0, 0.55);
   }
 }
 
@@ -52,7 +62,7 @@ body {
   margin: 0;
   height: 100%;
   overflow: hidden;
-  background: var(--bg-canvas);
+  background: var(--bg-chrome);
   color: var(--text);
   font: 13px/1.4 var(--font);
 }
@@ -81,11 +91,10 @@ select {
   display: grid;
   grid-template-columns: 1fr auto 1fr;
   align-items: center;
-  gap: 8px;
+  gap: 12px;
   height: var(--toolbar-height);
-  padding: 0 8px;
+  padding: 0 var(--gutter);
   background: var(--bg-chrome);
-  border-bottom: 1px solid var(--border);
   user-select: none;
   -webkit-app-region: no-drag;
 }
@@ -98,7 +107,29 @@ select {
 }
 
 .toolbar-center {
-  gap: 12px;
+  gap: 8px;
+}
+
+/* Page navigation and zoom: rounded pills (hidden until a document is open). */
+body:not(.has-tabs) .toolbar-center {
+  visibility: hidden;
+}
+
+.toolbar-center .toolbar-group {
+  height: 40px;
+  padding: 0 4px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-elevated);
+}
+
+/* A divider between the comment tools and the rest. */
+.toolbar-end > [data-toolbar-item="comment-tools"]::after {
+  content: "";
+  width: 1px;
+  height: 20px;
+  margin: 0 6px;
+  background: var(--border);
 }
 
 .toolbar-end {
@@ -121,22 +152,55 @@ select {
 .toolbar-button {
   display: inline-grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: 36px;
+  height: 36px;
   padding: 0;
   border: 0;
   border-radius: var(--radius);
   background: transparent;
+  color: var(--text);
   cursor: pointer;
+}
+
+.toolbar-button svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* An icon with text, e.g. "Ask AI". */
+.toolbar-button-labeled {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  width: auto;
+  margin-left: 4px;
+  padding: 0 14px 0 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.toolbar-button-label {
+  white-space: nowrap;
 }
 
 .toolbar-button:hover:not(:disabled) {
   background: var(--bg-hover);
 }
 
-.toolbar-button:active:not(:disabled),
-.toolbar-button[aria-pressed="true"] {
+.toolbar-button:active:not(:disabled) {
   background: var(--bg-active);
+}
+
+.toolbar-button[aria-pressed="true"],
+.toolbar-button-labeled:hover:not(:disabled) {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.toolbar-button-labeled[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--accent-contrast);
 }
 
 .toolbar-button:disabled {
@@ -155,15 +219,29 @@ select {
 .zoom-select,
 .find-input,
 .modal-input {
-  height: 28px;
+  height: 32px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-small);
   background: var(--bg-elevated);
-  padding: 0 8px;
+  padding: 0 10px;
+}
+
+/* Inside the toolbar pills the fields are borderless. */
+.toolbar-center .page-input,
+.toolbar-center .zoom-select {
+  height: 30px;
+  border-color: transparent;
+  background: transparent;
+  font-weight: 600;
+}
+
+.toolbar-center .page-input:hover:not(:disabled),
+.toolbar-center .zoom-select:hover:not(:disabled) {
+  background: var(--bg-hover);
 }
 
 .page-input {
-  width: auto;
+  width: 3.5em;
   min-width: 3.5em;
   text-align: center;
   padding: 0 4px;
@@ -186,6 +264,7 @@ select {
 .zoom-select {
   width: 112px;
   padding-right: 4px;
+  cursor: pointer;
 }
 
 /* ---------- Layout ---------- */
@@ -195,12 +274,28 @@ select {
   flex: 1;
   display: flex;
   min-height: 0;
+  padding: 0 var(--gutter) var(--gutter);
 }
 
+/* The document area: a rounded, slightly darker canvas the pages sit on. */
 .viewer-area {
   position: relative;
   flex: 1;
   min-width: 0;
+  border-radius: var(--radius-large);
+  background: var(--bg-canvas);
+  overflow: hidden;
+}
+
+/* Pages: more room between them, and a soft shadow (on the canvas wrapper, so pdf.js's
+   page box and border, which its layout depends on, stay as they are). */
+.pdfViewer {
+  --page-margin: 12px auto 4px;
+}
+
+.pdfViewer .page .canvasWrapper {
+  box-shadow: var(--page-shadow);
+  border-radius: 2px;
 }
 
 /* pdf.js requires the scroll container to be absolutely positioned. */
@@ -243,27 +338,30 @@ select {
   min-height: 0;
 }
 
+/* Between side-by-side views: a strip of the window background. */
 .group-resizer {
   flex: none;
-  width: 5px;
-  background: var(--border);
+  width: var(--gutter);
+  background: linear-gradient(var(--bg-chrome), var(--bg-chrome)) center / 100% 100% no-repeat;
   cursor: col-resize;
+  transition: background-size 120ms ease;
 }
 
 .group-resizer:hover {
-  background: var(--accent);
+  background: linear-gradient(var(--accent), var(--accent)) center / 3px 48px no-repeat, var(--bg-chrome);
 }
 
 .tab-strip {
   flex: none;
   display: flex;
-  align-items: stretch;
-  height: 34px;
+  align-items: center;
+  gap: 4px;
+  height: 46px;
+  padding: 0 8px;
   overflow-x: auto;
   overflow-y: hidden;
   scrollbar-width: none;
-  background: var(--bg-chrome);
-  border-bottom: 1px solid var(--border);
+  background: var(--bg-canvas);
 }
 
 body:not(.has-tabs) .tab-strip {
@@ -274,16 +372,20 @@ body:not(.has-tabs) .tab-strip {
   background: var(--accent-soft);
 }
 
+/* Tabs are pills; the active one is a white card with a dot (accent in the focused view). */
 .tab {
   position: relative;
   flex: 0 1 220px;
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 8px;
   min-width: 90px;
+  height: 34px;
   padding: 0 4px 0 12px;
-  border-right: 1px solid var(--border);
+  border: 1px solid transparent;
+  border-radius: var(--radius);
   color: var(--text-muted);
+  font-weight: 500;
   cursor: default;
   user-select: none;
 }
@@ -293,22 +395,28 @@ body:not(.has-tabs) .tab-strip {
 }
 
 .tab.active {
+  border-color: var(--border);
   background: var(--bg-elevated);
   color: var(--text);
 }
 
-/* The active tab of the focused group gets an accent bar. */
 .tab.active::before {
   content: "";
-  position: absolute;
-  inset: 0 0 auto;
-  height: 2px;
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 3px;
   background: var(--border);
 }
 
 .group.group-focused .tab.active::before,
 body:not(.has-groups) .tab.active::before {
   background: var(--accent);
+}
+
+/* The unsaved-changes dot takes the place of the active dot. */
+.tab.active.tab-modified::before {
+  display: none;
 }
 
 .tab.tab-dragging {
@@ -345,8 +453,9 @@ body:not(.has-groups) .tab.active::before {
   height: 22px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: 6px;
   background: transparent;
+  color: var(--text-muted);
   cursor: pointer;
   opacity: 0;
 }
@@ -372,8 +481,9 @@ body:not(.has-groups) .tab.active::before {
   top: 0;
   bottom: 0;
   z-index: 15;
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent-soft) 70%, transparent);
   border: 2px solid var(--accent);
+  border-radius: var(--radius-large);
   pointer-events: none;
 }
 
@@ -396,9 +506,9 @@ body:not(.has-groups) .tab.active::before {
   position: fixed;
   z-index: 150;
   min-width: 190px;
-  padding: 4px;
+  padding: 5px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 12px;
   background: var(--bg-elevated);
   box-shadow: var(--shadow);
 }
@@ -406,9 +516,9 @@ body:not(.has-groups) .tab.active::before {
 .context-menu-item {
   display: block;
   width: 100%;
-  padding: 6px 10px;
+  padding: 7px 10px;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--radius-small);
   background: transparent;
   text-align: left;
   cursor: pointer;
@@ -441,52 +551,63 @@ body:not(.has-groups) .tab.active::before {
   width: 0;
   overflow: hidden;
   background: var(--bg-sidebar);
-  border-right: 0 solid var(--border);
-  transition: width 160ms ease;
+  transition:
+    width 160ms ease,
+    margin 160ms ease;
 }
 
 .app-sidebar.open {
   width: var(--sidebar-width);
-  border-right-width: 1px;
+  margin-right: var(--gutter);
 }
 
 .app-sidebar.sidebar-resizing {
   transition: none;
 }
 
+/* Panel switcher: a segmented control. */
 .sidebar-tabs {
   flex: none;
   display: flex;
   gap: 2px;
-  padding: 6px 8px;
-  border-bottom: 1px solid var(--border);
-  min-width: var(--sidebar-width);
+  margin: 4px 2px 0;
+  padding: 3px;
+  border-radius: 11px;
+  background: var(--bg-segment);
+  min-width: calc(var(--sidebar-width) - 4px);
+  max-width: calc(var(--sidebar-width) - 4px);
 }
 
 .sidebar-tab {
+  flex: 1;
   display: inline-grid;
   place-items: center;
-  width: 34px;
-  height: 30px;
+  height: 32px;
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--radius-small);
   background: transparent;
   color: var(--text-muted);
   cursor: pointer;
 }
 
+.sidebar-tab svg {
+  width: 17px;
+  height: 17px;
+}
+
 .sidebar-tab:hover {
-  background: var(--bg-hover);
+  color: var(--text);
 }
 
 .sidebar-tab.active {
-  background: var(--accent-soft);
+  background: var(--bg-elevated);
   color: var(--accent);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.1);
 }
 
 .sidebar-title {
   flex: none;
-  padding: 10px 14px 4px;
+  padding: 14px 10px 4px;
   font-size: 11px;
   font-weight: 600;
   letter-spacing: 0.06em;
@@ -503,13 +624,13 @@ body:not(.has-groups) .tab.active::before {
 }
 
 .sidebar-panel {
-  padding: 4px 6px 16px;
+  padding: 4px 2px 16px;
 }
 
 .sidebar-resizer {
   position: absolute;
   top: 0;
-  right: -3px;
+  right: 0;
   bottom: 0;
   width: 6px;
   cursor: col-resize;
@@ -595,16 +716,18 @@ body:not(.has-groups) .tab.active::before {
   cursor: pointer;
 }
 
-.thumb:hover {
-  background: var(--bg-hover);
+.thumb:hover .thumb-frame {
+  outline-color: var(--border);
 }
 
 .thumb-frame {
-  width: 140px;
+  width: 120px;
   background: #fff;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.3);
-  outline: 3px solid transparent;
-  outline-offset: 2px;
+  border-radius: 4px;
+  overflow: hidden;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12);
+  outline: 2px solid transparent;
+  outline-offset: 3px;
 }
 
 .thumb-frame canvas {
@@ -638,10 +761,10 @@ body:not(.has-groups) .tab.active::before {
 .comment-card {
   display: block;
   width: 100%;
-  margin: 0 0 6px;
-  padding: 8px 10px;
+  margin: 0 0 8px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: 12px;
   background: var(--bg-elevated);
   text-align: left;
   cursor: pointer;
@@ -821,7 +944,7 @@ body:not(.has-groups) .tab.active::before {
   padding: 6px;
   background: var(--bg-elevated);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 14px;
   box-shadow: var(--shadow);
   z-index: 10;
 }
@@ -860,35 +983,94 @@ body:not(.has-groups) .tab.active::before {
   inset: 0;
   display: grid;
   place-items: center;
+  overflow: auto;
   background: var(--bg-canvas);
 }
 
 .welcome-card {
-  padding: 32px 40px;
-  border-radius: 12px;
-  background: var(--bg-elevated);
-  box-shadow: var(--shadow);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 24px;
+  width: min(440px, calc(100% - 32px));
+  padding: 24px 0;
   text-align: center;
 }
 
-.welcome-card h1 {
-  margin: 0 0 6px;
-  font-size: 20px;
+.welcome-heading {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
 }
 
-.welcome-card p {
-  margin: 0 0 18px;
+.welcome-heading h1 {
+  margin: 0;
+  font-size: 34px;
+}
+
+.welcome-heading p {
+  margin: 0;
+  font-size: 15px;
   color: var(--text-muted);
+}
+
+.welcome-drop {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  padding: 28px;
+  border: 2px dashed color-mix(in srgb, var(--accent) 40%, transparent);
+  border-radius: 18px;
+  background: color-mix(in srgb, var(--accent-soft) 40%, transparent);
+}
+
+.welcome-hint {
+  font-size: 12px;
+  color: var(--text-muted);
+}
+
+kbd {
+  padding: 1px 6px;
+  border: 1px solid var(--border);
+  border-bottom-width: 2px;
+  border-radius: 5px;
+  background: var(--bg-elevated);
+  font: inherit;
+  font-size: 11px;
+  color: var(--text);
+}
+
+.welcome-about {
+  font-size: 12px;
+}
+
+/* "simpler pdf": rounded geometric type, ink then accent. */
+.wordmark {
+  font-family: "Outfit", var(--font);
+  letter-spacing: -0.02em;
+  line-height: 1;
+}
+
+.wordmark-name {
+  font-weight: 700;
+  color: var(--text);
+}
+
+.wordmark-pdf {
+  font-weight: 400;
+  color: var(--accent);
 }
 
 #app.drag-over .viewer-area::after {
   content: "Drop PDF to open";
   position: absolute;
-  inset: 12px;
+  inset: 10px;
   display: grid;
   place-items: center;
-  border: 3px dashed var(--accent);
-  border-radius: 12px;
+  border: 2px dashed var(--accent);
+  border-radius: 14px;
   background: var(--accent-soft);
   font-size: 18px;
   font-weight: 600;
@@ -900,12 +1082,20 @@ body:not(.has-groups) .tab.active::before {
 /* ---------- Buttons, dialogs, toasts ---------- */
 
 .button {
-  height: 32px;
-  padding: 0 14px;
+  height: 34px;
+  padding: 0 16px;
   border: 1px solid var(--border);
   border-radius: var(--radius);
   background: var(--bg-elevated);
+  font-weight: 500;
   cursor: pointer;
+}
+
+.button-large {
+  height: 44px;
+  padding: 0 22px;
+  border-radius: 12px;
+  font-size: 14px;
 }
 
 .button:hover {
@@ -916,6 +1106,7 @@ body:not(.has-groups) .tab.active::before {
   border-color: var(--accent);
   background: var(--accent);
   color: var(--accent-contrast);
+  font-weight: 600;
 }
 
 .button-primary:hover {
@@ -951,21 +1142,23 @@ body:not(.has-groups) .tab.active::before {
   inset: 0;
   display: grid;
   place-items: center;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(6, 20, 19, 0.4);
   z-index: 100;
 }
 
 .modal {
-  width: min(380px, calc(100vw - 32px));
-  padding: 20px;
-  border-radius: 10px;
+  width: min(400px, calc(100vw - 32px));
+  padding: 22px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
   background: var(--bg-elevated);
   box-shadow: var(--shadow);
 }
 
 .modal-title {
   margin: 0 0 8px;
-  font-size: 15px;
+  font-size: 16px;
+  font-weight: 600;
 }
 
 .modal-message {
@@ -1018,8 +1211,9 @@ body:not(.has-groups) .tab.active::before {
 
 .toast {
   max-width: 520px;
-  padding: 10px 14px;
-  border-radius: 8px;
+  padding: 10px 16px;
+  border: 1px solid var(--border);
+  border-radius: 12px;
   background: var(--bg-elevated);
   box-shadow: var(--shadow);
 }
@@ -1035,8 +1229,9 @@ body:not(.has-groups) .tab.active::before {
   flex-direction: column;
   width: min(940px, calc(100vw - 32px));
   max-height: calc(100vh - 32px);
-  padding: 18px 20px 16px;
-  border-radius: 10px;
+  padding: 20px 22px 18px;
+  border: 1px solid var(--border);
+  border-radius: 18px;
   background: var(--bg-elevated);
   box-shadow: var(--shadow);
 }
@@ -1059,7 +1254,7 @@ body:not(.has-groups) .tab.active::before {
   margin: 0 0 10px;
   padding: 8px 12px 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: 12px;
 }
 
 .pd-section legend {
@@ -1083,11 +1278,11 @@ body:not(.has-groups) .tab.active::before {
 .pd-select,
 .pd-text,
 .pd-number {
-  height: 28px;
+  height: 30px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-small);
   background: var(--bg-elevated);
-  padding: 0 6px;
+  padding: 0 8px;
 }
 
 .pd-select {
@@ -1181,8 +1376,8 @@ body:not(.has-groups) .tab.active::before {
   min-height: 0;
   padding: 10px;
   border: 1px solid var(--border);
-  border-radius: 8px;
-  background: var(--bg-chrome);
+  border-radius: 12px;
+  background: var(--bg-canvas);
 }
 
 .pd-preview-info {
@@ -1304,14 +1499,18 @@ body:not(.has-groups) .tab.active::before {
   flex-direction: column;
   width: 0;
   overflow: hidden;
-  background: var(--bg-sidebar);
-  border-left: 0 solid var(--border);
-  transition: width 160ms ease;
+  background: var(--bg-elevated);
+  border: 0 solid var(--border);
+  border-radius: var(--radius-large);
+  transition:
+    width 160ms ease,
+    margin 160ms ease;
 }
 
 .ai-panel.open {
   width: var(--ai-panel-width);
-  border-left-width: 1px;
+  margin-left: var(--gutter);
+  border-width: 1px;
 }
 
 .ai-panel.ai-resizing {
@@ -1339,7 +1538,7 @@ body:not(.has-groups) .tab.active::before {
   display: flex;
   align-items: center;
   gap: 2px;
-  padding: 6px 6px 6px 14px;
+  padding: 12px 10px 12px 16px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -1349,6 +1548,7 @@ body:not(.has-groups) .tab.active::before {
 }
 
 .ai-title {
+  font-size: 14px;
   font-weight: 600;
 }
 
@@ -1400,10 +1600,10 @@ body:not(.has-groups) .tab.active::before {
 }
 
 .ai-chip {
-  height: 26px;
-  padding: 0 11px;
+  height: 28px;
+  padding: 0 12px;
   border: 1px solid var(--border);
-  border-radius: 13px;
+  border-radius: 14px;
   background: var(--bg-elevated);
   color: var(--text);
   font-size: 12px;
@@ -1442,7 +1642,7 @@ body:not(.has-groups) .tab.active::before {
 .ai-settings-host {
   flex: 1;
   overflow: auto;
-  padding: 12px;
+  padding: 16px;
 }
 
 .ai-messages[hidden],
@@ -1460,10 +1660,10 @@ body:not(.has-groups) .tab.active::before {
 
 .ai-setup {
   margin-top: 16px;
-  padding: 12px;
+  padding: 14px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-elevated);
+  border-radius: 12px;
+  background: var(--bg-chrome);
 }
 
 .ai-setup p {
@@ -1478,8 +1678,8 @@ body:not(.has-groups) .tab.active::before {
   margin: 0 0 8px auto;
   max-width: 88%;
   width: fit-content;
-  padding: 8px 12px;
-  border-radius: 12px 12px 4px 12px;
+  padding: 10px 14px;
+  border-radius: 14px 14px 4px 14px;
   background: var(--accent);
   color: var(--accent-contrast);
   white-space: pre-wrap;
@@ -1493,10 +1693,10 @@ body:not(.has-groups) .tab.active::before {
 
 .ai-answer {
   min-width: 0;
-  padding: 8px 12px 10px;
+  padding: 10px 14px 12px;
   border: 1px solid var(--border);
-  border-radius: 4px 12px 12px 12px;
-  background: var(--bg-elevated);
+  border-radius: 4px 14px 14px 14px;
+  background: var(--bg-chrome);
   overflow-wrap: anywhere;
 }
 
@@ -1510,6 +1710,7 @@ body:not(.has-groups) .tab.active::before {
 
 .ai-answer-label {
   font-weight: 600;
+  color: var(--accent);
 }
 
 .ai-answer-model {
@@ -1616,12 +1817,14 @@ body:not(.has-groups) .tab.active::before {
 }
 
 .ai-page-ref {
-  padding: 0 2px;
+  padding: 1px 7px;
   border: 0;
-  border-radius: 3px;
+  border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
   font: inherit;
+  font-size: 12px;
+  font-weight: 600;
   cursor: pointer;
 }
 
@@ -1676,20 +1879,34 @@ body:not(.has-groups) .tab.active::before {
   font-size: 12px;
 }
 
+/* The question box: one rounded field with the send button inside it. */
 .ai-composer {
   flex: none;
   display: flex;
   align-items: flex-end;
   gap: 8px;
-  padding: 10px 12px 12px;
-  border-top: 1px solid var(--border);
+  margin: 0 12px 12px;
+  padding: 6px 6px 6px 14px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--bg-chrome);
+}
+
+.ai-composer:focus-within {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.ai-panel > .ai-composer {
+  min-width: calc(var(--ai-panel-width) - 24px);
+  max-width: calc(var(--ai-panel-width) - 24px);
 }
 
 .ai-input {
   min-width: 0;
-  padding: 6px 8px;
+  padding: 6px 10px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
+  border-radius: var(--radius-small);
   background: var(--bg-elevated);
   color: var(--text);
   font: inherit;
@@ -1702,16 +1919,25 @@ body:not(.has-groups) .tab.active::before {
 
 .ai-question-input {
   flex: 1;
+  align-self: center;
+  padding: 6px 0;
+  border: 0;
+  background: transparent;
   resize: none;
   max-height: 160px;
   line-height: 1.4;
+}
+
+.ai-question-input:focus {
+  outline: none;
 }
 
 .ai-send {
   flex: none;
   display: inline-grid;
   place-items: center;
-  width: 36px;
+  width: 34px;
+  height: 34px;
   padding: 0;
 }
 
@@ -1726,10 +1952,10 @@ body:not(.has-groups) .tab.active::before {
 
 .ai-settings-section {
   margin: 0 0 12px;
-  padding: 10px 12px;
+  padding: 12px 14px;
   border: 1px solid var(--border);
-  border-radius: var(--radius);
-  background: var(--bg-elevated);
+  border-radius: 12px;
+  background: var(--bg-chrome);
 }
 
 .ai-settings-section h3 {
@@ -1838,4 +2064,98 @@ body:not(.has-groups) .tab.active::before {
 .info-bar-close:hover {
   background: var(--bg-hover);
   color: var(--text);
+}
+
+/* ---------- About ---------- */
+
+.about {
+  display: flex;
+  flex-direction: column;
+  width: min(400px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  text-align: center;
+}
+
+.about.about-wide {
+  width: min(760px, calc(100vw - 32px));
+  height: calc(100vh - 48px);
+  text-align: left;
+}
+
+.about-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding-top: 8px;
+}
+
+.about-title {
+  margin: 0;
+  font-size: 30px;
+}
+
+.about-version,
+.about-tagline,
+.about-copyright {
+  margin: 0;
+  color: var(--text-muted);
+}
+
+.about-version {
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.about-tagline {
+  margin-top: 16px;
+  color: var(--text);
+}
+
+.about-copyright {
+  margin-top: 6px;
+  min-height: 1.4em;
+  font-size: 12px;
+}
+
+.about-links {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 6px 18px;
+  margin-top: 16px;
+}
+
+.about-link {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.about-link:hover {
+  text-decoration: underline;
+}
+
+.about-link:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.about-text {
+  flex: 1;
+  min-height: 0;
+  margin: 4px 0 0;
+  padding: 12px 14px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-chrome);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }

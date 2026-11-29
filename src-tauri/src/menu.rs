@@ -86,7 +86,17 @@ pub fn build<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<Menu<R>> {
         true,
         &[&item(app, "Move Tab to &New Window", "tab.moveToNewWindow", "Ctrl+Shift+M")?, &sep()?, &PredefinedMenuItem::minimize(app, None)?],
     )?;
-    let help = Submenu::with_items(app, "&Help", true, &[&item(app, "Check for &Updates…", "app.checkForUpdates", "")?])?;
+    let help = Submenu::with_items(
+        app,
+        "&Help",
+        true,
+        &[
+            &item(app, "Check for &Updates…", "app.checkForUpdates", "")?,
+            &sep()?,
+            &item(app, "Third-Party &Licenses", "app.licenses", "")?,
+            &item(app, "&About Simpler PDF", "app.about", "")?,
+        ],
+    )?;
     Menu::with_items(app, &[&file, &edit, &view, &go, &window, &help])
 }
 

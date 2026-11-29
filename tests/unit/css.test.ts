@@ -11,7 +11,8 @@ describe("styles.css", () => {
     const theirs = readFileSync(require.resolve("pdfjs-dist/web/pdf_viewer.css"), "utf8");
     const classes = (css: string) => new Set([...css.matchAll(/\.([a-zA-Z][\w-]*)/g)].map((m) => m[1]));
     const pdfjsClasses = classes(theirs);
-    const allowed = new Set(["pdfViewer", "page", "textLayer", "highlight", "selected"]);
+    // Deliberate: styling pdf.js's own elements (e.g. the page shadow on .canvasWrapper).
+    const allowed = new Set(["pdfViewer", "page", "canvasWrapper", "textLayer", "highlight", "selected"]);
     const collisions = [...classes(ours)].filter((name) => pdfjsClasses.has(name) && !allowed.has(name));
     expect(collisions).toEqual([]);
   });

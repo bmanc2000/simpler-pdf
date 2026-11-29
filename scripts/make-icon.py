@@ -1,4 +1,7 @@
-"""Generates build/icon.png (1024px), build/icons/<size>.png (Linux) and build/icon.ico from a simple vector-like drawing (needs Pillow)."""
+"""Generates build/icon.png (1024px), build/icons/<size>.png (Linux) and build/icon.ico from a simple vector-like drawing (needs Pillow).
+
+Then refresh the bundle icons: npx tauri icon build/icon.png -o src-tauri/icons
+"""
 from pathlib import Path
 
 from PIL import Image, ImageDraw
@@ -7,26 +10,35 @@ S = 1024
 OUT = Path(__file__).resolve().parent.parent / "build"
 
 
+# "Page stack" in Jade teal: two pages, front and back, on a rounded tile.
+# Keep in sync with src/ui/brand.ts (the in-app SVG of the same mark).
+JADE = (14, 116, 104, 255)  # #0E7468
+MINT = (200, 236, 230, 255)  # #C8ECE6
+INK = (11, 37, 35, 255)  # #0B2523
+WHITE = (255, 255, 255, 255)
+JADE_ON_WHITE_55 = (122, 179, 172, 255)  # JADE at 55% over white
+
+
 def draw(size: int) -> Image.Image:
-    k = size / S
+    k = size / 100
     img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     d = ImageDraw.Draw(img)
-    # Rounded blue tile
-    d.rounded_rectangle([40 * k, 40 * k, 984 * k, 984 * k], radius=200 * k, fill=(37, 99, 235, 255))
-    # White page with folded corner
-    x0, y0, x1, y1, fold = 270 * k, 180 * k, 754 * k, 844 * k, 150 * k
-    d.polygon([(x0, y0), (x1 - fold, y0), (x1, y0 + fold), (x1, y1), (x0, y1)], fill=(255, 255, 255, 255))
-    d.polygon([(x1 - fold, y0), (x1 - fold, y0 + fold), (x1, y0 + fold)], fill=(191, 210, 250, 255))
-    # Text lines
-    for i, width in enumerate([330, 380, 300, 380, 250]):
-        y = 400 * k + i * 80 * k
-        d.rounded_rectangle([340 * k, y, (340 + width) * k, y + 34 * k], radius=17 * k, fill=(37, 99, 235, 255) if i == 0 else (148, 163, 184, 255))
+
+    def box(x, y, w, h, r, fill):
+        d.rounded_rectangle([x * k, y * k, (x + w) * k, (y + h) * k], radius=r * k, fill=fill)
+
+    box(0, 0, 100, 100, 22, JADE)  # tile
+    box(36, 15, 40, 54, 6, MINT)  # back page
+    box(24, 28, 42, 57, 6, WHITE)  # front page
+    box(32, 44, 26, 5, 2.5, JADE)  # text lines
+    box(32, 54, 19, 5, 2.5, JADE_ON_WHITE_55)
+    box(32, 64, 12, 5, 2.5, INK)
     return img
 
 
 if __name__ == "__main__":
     OUT.mkdir(exist_ok=True)
-    big = draw(S)
+    big = draw(S * 2).resize((S, S), Image.LANCZOS)
     big.save(OUT / "icon.png")
     (OUT / "icons").mkdir(exist_ok=True)
     for size in (16, 24, 32, 48, 64, 128, 256, 512):

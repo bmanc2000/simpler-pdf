@@ -510,7 +510,7 @@ export const aiChatPlugin: Plugin = {
     subscriptions.add(
       commands.register({ id: "ai.togglePanel", title: "Ask AI About Document", keybindings: ["Shift+Mod+A"], allowInInput: true, run: () => panel.toggle() }),
     );
-    subscriptions.add(toolbar.addButton({ id: "ai-chat", section: "end", order: 5, icon: "sparkle", command: "ai.togglePanel" }));
+    subscriptions.add(toolbar.addButton({ id: "ai-chat", section: "end", order: 30, icon: "sparkle", command: "ai.togglePanel", label: "Ask AI" }));
     document.querySelector('[data-toolbar-item="ai-chat"]')?.setAttribute("aria-pressed", "false");
 
     subscriptions.add(events.on("viewer:changed", () => panel.refresh()));

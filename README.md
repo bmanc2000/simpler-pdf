@@ -157,6 +157,12 @@ npx tauri build                    # Windows: src-tauri/target/release/bundle/ns
 npx tauri build --bundles deb      # Linux:   src-tauri/target/release/bundle/deb/*.deb
 ```
 
+`npm run build:web` (which `tauri build` runs first) also runs `npm run notices`:
+it writes the third-party license notices of every Rust crate, npm package and
+pdf.js asset that ships in the app to `public/THIRD_PARTY_NOTICES.txt` (and
+copies `LICENSE` beside it); *Help → Third-Party Licenses* and the About dialog
+show them. It needs `cargo` on the path.
+
 The first Windows build downloads the NSIS tools. Installer settings live in
 the `bundle` section of `src-tauri/tauri.conf.json`; the Windows
 Default apps registration is in `src-tauri/windows/hooks.nsh` and the Linux
@@ -195,6 +201,15 @@ Comments can't be added to encrypted (password-protected or
 permission-restricted) PDFs yet.
 
 ## Ask AI setup
+
+> **Your documents and the AI services.** Nothing is sent anywhere until you
+> ask a question. Then the open PDF (or its text) and your question are sent
+> to the service you picked: Anthropic, OpenAI or Google for the API-key options,
+> Anthropic through Claude Code, or your own server for a local model. That
+> service handles them under its own terms and privacy policy, not this
+> project's. Don't use a cloud service for documents you aren't allowed to
+> share with it; a local model keeps everything on your machine. Answers can be
+> wrong, so check them against the document (each answer cites its pages).
 
 Open the panel and click the gear for its settings. Any of these works, and you
 can use several at once:
@@ -291,12 +306,13 @@ src/                 Renderer (runs in the Tauri web view or a plain browser)
   core/              framework: commands + keybindings, event bus, plugin manager
   host/              environment abstraction (Tauri vs. web)
   viewer/            DocumentViewer, a thin wrapper over the pdf.js PDFViewer
-  ui/                toolbar, sidebar, dialogs/toasts
+  ui/                toolbar, sidebar, dialogs/toasts, About dialog, brand mark
   plugins/           every user-facing feature, one folder each
   shared/ai/         Ask AI types shared with the backend's JSON
 tests/unit           Vitest unit tests
 tests/e2e            WebdriverIO end-to-end tests (wdio.conf.mjs, specs/)
 tests/installer      upgrade checks for the Windows installer and the .deb (run in CI)
+scripts/             pdf.js asset copy, third-party notices, app icon
 docs/                Plugin guide
 ```
 
@@ -316,3 +332,17 @@ Dependencies are checked in CI (the `security` job): `npm audit --audit-level=mo
 and `cargo deny check` (advisories, licenses and crate sources, configured in
 `src-tauri/deny.toml`; any ignored advisory says why). Dependabot proposes weekly
 updates for npm, Cargo and the GitHub Actions, which are pinned to commit SHAs.
+
+## License
+
+Simpler PDF is released under the [MIT License](LICENSE).
+
+It ships third-party software under its own licenses: pdf.js (Apache-2.0) and its
+fonts, CMaps and image decoders (BSD, MIT, Apache-2.0, CC0; the Liberation Sans
+fonts are GPL-2.0 with a font exception), Tauri and roughly 400 other Rust crates
+(mostly MIT and/or Apache-2.0, a few MPL-2.0, Unicode-3.0, BSD, ISC and Zlib).
+Their notices are generated into every build (see [Packaging](#packaging)) and
+shown in the app under *Help → Third-Party Licenses*. `cargo deny check` keeps
+Rust dependencies to licenses compatible with shipping the app under MIT.
+
+Contributions are accepted under the same MIT License.
