@@ -36,6 +36,13 @@ export interface RawAnnotation {
   id: string;
   subtype: string;
   rect: number[];
+  /** Highlights: 8 numbers (4 corners) per marked line. */
+  quadPoints?: ArrayLike<number> | null;
+  /** Ink: one flat [x0, y0, x1, y1, …] list per stroke. */
+  inkLists?: ArrayLike<number>[] | null;
+  /** Polygons: a flat [x0, y0, x1, y1, …] list. */
+  vertices?: ArrayLike<number> | null;
+  borderStyle?: { width?: number } | null;
   contentsObj?: { str?: string };
   titleObj?: { str?: string };
   modificationDate?: string | null;
@@ -142,19 +149,40 @@ export function repliesTo(comment: DocumentComment, thread: DocumentComment): Do
   return found;
 }
 
-export async function collectComments(pdf: PDFDocumentProxy, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<DocumentComment[]> {
+/** Threads the markup annotations of each page (pages[0] is page 1). */
+export function threadsFrom(pages: RawAnnotation[][]): DocumentComment[] {
   const comments: DocumentComment[] = [];
-  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
-    if (signal?.aborted) break;
-    const page = await pdf.getPage(pageNumber);
-    const annotations = (await page.getAnnotations({ intent: "display" })) as RawAnnotation[];
+  pages.forEach((annotations, index) => {
     for (const annotation of annotations) {
       if (!MARKUP_SUBTYPES.has(annotation.subtype)) continue;
       // Group members are drawn as part of their parent and have no text of their own.
       if (annotation.inReplyTo && annotation.replyType === "Group") continue;
-      comments.push(toComment(annotation, pageNumber));
+      comments.push(toComment(annotation, index + 1));
     }
+  });
+  return buildThreads(comments);
+}
+
+export async function collectComments(pdf: PDFDocumentProxy, onProgress?: (done: number) => void, signal?: AbortSignal): Promise<DocumentComment[]> {
+  const pages: RawAnnotation[][] = [];
+  for (let pageNumber = 1; pageNumber <= pdf.numPages; pageNumber++) {
+    if (signal?.aborted) break;
+    const page = await pdf.getPage(pageNumber);
+    pages.push((await page.getAnnotations({ intent: "display" })) as RawAnnotation[]);
     onProgress?.(pageNumber);
   }
-  return buildThreads(comments);
+  return threadsFrom(pages);
+}
+
+/**
+ * The comment after (or before) the selected one, wrapping around. With none
+ * selected it's the first comment on or after the current page (or the last on
+ * or before it, going back).
+ */
+export function adjacentThread(threads: DocumentComment[], selectedId: string | null, currentPage: number, direction: 1 | -1): DocumentComment | null {
+  if (!threads.length) return null;
+  const index = selectedId ? threads.findIndex((t) => t.id === selectedId) : -1;
+  if (index >= 0) return threads[(index + direction + threads.length) % threads.length];
+  if (direction === 1) return threads.find((t) => t.page >= currentPage) ?? threads[0];
+  return [...threads].reverse().find((t) => t.page <= currentPage) ?? threads[threads.length - 1];
 }

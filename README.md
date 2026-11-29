@@ -184,11 +184,21 @@ Windows and Ubuntu for every push and pull request. Neither workflow uploads Act
 | Reply | *Reply* under the comment in the *Comments* panel |
 | Delete | *Delete* under the comment or reply (a comment's replies go with it) |
 | Keep them | *File → Save* (`Mod+S`) or *Save As…* (`Shift+Mod+S`) |
+| Show or hide them | The eye button in the toolbar |
+| Go from one to the next | The ▲ / ▼ buttons next to it, or `Ctrl+↑` / `Ctrl+↓` (while comments are shown) |
+| Change their color | The colored dot in the toolbar: pick a color, or *Custom…* |
 
 The first time, Simpler PDF asks for the name to put on your comments
 (*Change* at the top of the panel). New comments, replies and deletions show
 at once and mark the tab with a dot until you save; closing a tab or the
 window with unsaved comments asks whether to save them.
+
+Simpler PDF draws highlights, rectangles, ellipses and freehand areas itself, in
+the color you chose: text comments as a highlight, areas with a lighter fill of
+the same color and a thin, darker outline. The color and whether comments are
+shown are settings of the app on your computer, shared by all its windows; they
+are not saved in documents, so other people (and other PDF apps) see comments
+as stored in the file. Printing also uses the colors stored in the file.
 
 Saving appends the changes to the end of the file (an *incremental update*, as
 Acrobat does), so the original content and any digital signatures are left
@@ -247,6 +257,7 @@ can use several at once:
 | Open | `Mod+O` |
 | Save / Save As | `Mod+S` / `Shift+Mod+S` |
 | Comment on selected text | `Shift+Mod+H` |
+| Next / previous comment | `Ctrl+↓` / `Ctrl+↑` |
 | Print | `Mod+P` |
 | Find / next / previous | `Mod+F` / `Enter` or `F3` / `Shift+Enter` or `Shift+F3` |
 | Toggle sidebar | `F4` |

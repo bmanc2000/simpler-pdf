@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { buildThreads, formatPdfDate, parsePdfDate, parseRef, repliesTo, type DocumentComment } from "../../src/plugins/comments";
+import { adjacentThread, buildThreads, formatPdfDate, parsePdfDate, parseRef, repliesTo, threadsFrom, type DocumentComment, type RawAnnotation } from "../../src/plugins/comments/model";
+import { commentShape, darker, normalizeColor } from "../../src/plugins/comments/overlay";
 import { freehandOutline, lineBoxes, smoothClosedPath, thinOut } from "../../src/plugins/comments/geometry";
 
 describe("parsePdfDate", () => {
@@ -98,5 +99,71 @@ describe("comment geometry", () => {
     const outline = freehandOutline(circle, 60);
     expect(outline.length).toBeLessThanOrEqual(60 * 6 + 1);
     expect(outline[0]).toEqual(outline[outline.length - 1]);
+  });
+});
+
+describe("adjacentThread", () => {
+  const t = (id: string, page: number): DocumentComment => ({ id, ref: parseRef(id), page, subtype: "Square", author: "", contents: id, rect: [0, 0, 1, 1], replies: [] });
+  const threads = [t("1R", 1), t("2R", 3), t("3R", 3), t("4R", 6)];
+
+  it("steps from the selected comment and wraps around", () => {
+    expect(adjacentThread(threads, "2R", 1, 1)?.id).toBe("3R");
+    expect(adjacentThread(threads, "4R", 1, 1)?.id).toBe("1R");
+    expect(adjacentThread(threads, "1R", 1, -1)?.id).toBe("4R");
+  });
+
+  it("starts from the current page when nothing is selected", () => {
+    expect(adjacentThread(threads, null, 2, 1)?.id).toBe("2R");
+    expect(adjacentThread(threads, null, 5, -1)?.id).toBe("3R");
+    expect(adjacentThread(threads, null, 7, 1)?.id).toBe("1R");
+    expect(adjacentThread(threads, "gone", 4, 1)?.id).toBe("4R");
+    expect(adjacentThread([], null, 1, 1)).toBeNull();
+  });
+});
+
+describe("threadsFrom", () => {
+  it("threads markup from every page and skips links and group members", () => {
+    const a = (id: string, subtype: string, extra: Partial<RawAnnotation> = {}): RawAnnotation => ({ id, subtype, rect: [0, 0, 10, 10], contentsObj: { str: id }, ...extra });
+    const threads = threadsFrom([[a("1R", "Square"), a("2R", "Link")], [a("3R", "Text", { inReplyTo: "1R" }), a("4R", "Ink", { inReplyTo: "1R", replyType: "Group" })]]);
+    expect(threads.map((t) => t.id)).toEqual(["1R"]);
+    expect(threads[0].replies.map((r) => r.id)).toEqual(["3R"]);
+  });
+});
+
+describe("commentShape", () => {
+  const a = (subtype: string, extra: Partial<RawAnnotation> = {}): RawAnnotation => ({ id: "9R", subtype, rect: [10, 20, 110, 70], ...extra });
+
+  it("draws one box per highlighted line", () => {
+    const shape = commentShape(a("Highlight", { quadPoints: new Float32Array([10, 40, 50, 40, 10, 30, 50, 30, 10, 25, 30, 25, 10, 15, 30, 15]) }));
+    expect(shape).toEqual({ id: "9R", mode: "text", d: "M10 30H50V40H10ZM10 15H30V25H10Z" });
+  });
+
+  it("outlines rectangles inside their border", () => {
+    expect(commentShape(a("Square", { borderStyle: { width: 2 } }))).toEqual({ id: "9R", mode: "area", d: "M11 21H109V69H11Z" });
+    expect(commentShape(a("Circle"))?.d).toMatch(/^M10\.5 45A49\.5 24\.5 /);
+  });
+
+  it("fills a closed freehand outline but not handwriting", () => {
+    const loop = [10, 20, 110, 20, 110, 70, 10, 70, 10, 20];
+    expect(commentShape(a("Ink", { inkLists: [loop] }))?.mode).toBe("area");
+    expect(commentShape(a("Ink", { inkLists: [[10, 20, 60, 70, 110, 20]] }))?.mode).toBe("line");
+    expect(commentShape(a("Ink", { inkLists: [loop, loop] }))?.mode).toBe("line");
+  });
+
+  it("leaves notes, stamps and broken annotations to pdf.js", () => {
+    expect(commentShape(a("Text"))).toBeNull();
+    expect(commentShape(a("Stamp"))).toBeNull();
+    expect(commentShape(a("Ink", { inkLists: [] }))).toBeNull();
+    expect(commentShape(a("Polygon", { vertices: [1, 2] }))).toBeNull();
+  });
+});
+
+describe("comment colors", () => {
+  it("accepts only #rrggbb and darkens for outlines", () => {
+    expect(normalizeColor(" #FFD43B ")).toBe("#ffd43b");
+    expect(normalizeColor("red")).toBeNull();
+    expect(normalizeColor(42)).toBeNull();
+    expect(darker("#ffd43b")).toBe("#8c7520");
+    expect(darker("nonsense")).toBe(darker("#ffd43b"));
   });
 });

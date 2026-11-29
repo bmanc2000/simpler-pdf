@@ -2,7 +2,7 @@ import "./pdfjs";
 import { EventBus as PdfEventBus, LinkTarget, PDFFindController, PDFLinkService, PDFViewer } from "pdfjs-dist/web/pdf_viewer.mjs";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import { documentAssetOptions, imageResourcesPath, pdfjsLib } from "./pdfjs";
-import { DisposableStore, type Disposable } from "../core/disposable";
+import { DisposableStore, toDisposable, type Disposable } from "../core/disposable";
 import { EventBus } from "../core/event-bus";
 
 /** Named zoom presets understood by pdf.js, plus numeric scales (1 = 100%). */
@@ -12,6 +12,19 @@ export type ZoomValue = ZoomPreset | number;
 export const DEFAULT_ZOOM: ZoomPreset = "page-width";
 export const MIN_SCALE = 0.1;
 export const MAX_SCALE = 10;
+
+/**
+ * Runs for every document any viewer opens, after it loads and before its pages
+ * are shown: e.g. to decide what pdf.js should leave out when drawing pages.
+ * Keep it quick (the document waits for it); errors are logged and ignored.
+ */
+export type DocumentPreparer = (pdf: PDFDocumentProxy, viewer: DocumentViewer) => Promise<void> | void;
+const preparers = new Set<DocumentPreparer>();
+
+export function addDocumentPreparer(preparer: DocumentPreparer): Disposable {
+  preparers.add(preparer);
+  return toDisposable(() => preparers.delete(preparer));
+}
 
 export interface DocumentSource {
   name: string;
@@ -234,6 +247,12 @@ export class DocumentViewer implements Disposable {
       if (this.loadingTask !== task) {
         throw new Error("Loading was superseded by another document");
       }
+      await Promise.all(
+        [...preparers].map((prepare) => Promise.resolve().then(() => prepare(pdf, this)).catch((error) => console.error("Preparing the document failed", error))),
+      );
+      if (this.loadingTask !== task) {
+        throw new Error("Loading was superseded by another document");
+      }
       const metadata = await pdf.getMetadata().catch(() => null);
       const info = metadata?.info as { Title?: string } | undefined;
       const loaded: LoadedDocument = {
@@ -283,6 +302,11 @@ export class DocumentViewer implements Disposable {
     this.container.focus({ preventScroll: true });
   }
 
+  /** Draws every page again (e.g. after changing what pdf.js leaves out of them). */
+  redrawPages(): void {
+    if (this.current) this.pdfViewer.refresh();
+  }
+
   goToPage(page: number): void {
     if (!this.current) return;
     this.linkService.goToPage(Math.min(Math.max(1, Math.round(page)), this.pageCount));
@@ -304,6 +328,22 @@ export class DocumentViewer implements Disposable {
   /** Scroll so that the given point (PDF user-space coordinates) on a page is visible. */
   scrollToPoint(page: number, x: number, y: number): void {
     this.pdfViewer.scrollPageIntoView({ pageNumber: page, destArray: [null, { name: "XYZ" }, x, y, null] });
+  }
+
+  /**
+   * Scrolls an area of a page ([x1, y1, x2, y2] in PDF space) to the top of the view,
+   * moving sideways only if it isn't already in view horizontally.
+   */
+  revealArea(page: number, rect: number[]): void {
+    const view = this.pdfViewer.getPageView(page - 1) as { div: HTMLElement; viewport: { convertToViewportPoint(x: number, y: number): number[] } } | undefined;
+    if (!this.current || !view || rect.length < 4) return;
+    const [x1, y1, x2, y2] = rect;
+    const before = this.container.scrollLeft;
+    this.scrollToPoint(page, Math.min(x1, x2), Math.max(y1, y2) + 24);
+    const xs = [view.viewport.convertToViewportPoint(x1, y1)[0], view.viewport.convertToViewportPoint(x2, y2)[0]];
+    const left = view.div.offsetLeft + Math.min(...xs);
+    const right = view.div.offsetLeft + Math.max(...xs);
+    if (left >= before && right <= before + this.container.clientWidth) this.container.scrollLeft = before;
   }
 
   setZoom(value: ZoomValue): void {
