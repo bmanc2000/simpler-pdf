@@ -3,6 +3,7 @@ import { aiChatPlugin } from "./ai-chat";
 import { commentsPlugin } from "./comments";
 import { defaultViewerPlugin } from "./default-viewer";
 import { findPlugin } from "./find";
+import { grabPanPlugin } from "./grab-pan";
 import { navigationPlugin } from "./navigation";
 import { outlinePlugin } from "./outline";
 import { printPlugin } from "./print";
@@ -15,6 +16,7 @@ export const builtinPlugins: Plugin[] = [
   sidebarTogglePlugin,
   navigationPlugin,
   zoomPlugin,
+  grabPanPlugin,
   findPlugin,
   printPlugin,
   outlinePlugin,
