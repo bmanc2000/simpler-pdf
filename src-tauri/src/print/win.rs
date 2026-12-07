@@ -10,7 +10,14 @@ use windows::Win32::Graphics::Printing::{
     ClosePrinter, DocumentPropertiesW, EnumPrintersW, GetDefaultPrinterW, GetPrinterW, OpenPrinterW, PRINTER_ENUM_CONNECTIONS,
     PRINTER_ENUM_LOCAL, PRINTER_HANDLE, PRINTER_INFO_4W, PRINTER_INFO_9W, SetPrinterW,
 };
-use windows::core::{HSTRING, Interface, PCWSTR, PWSTR, w};
+use windows::core::{HSTRING, PCWSTR, PWSTR};
+// WebView2's COM interfaces come from webview2-com, built on windows-core 0.62, so
+// calls into them take and return that version's types (Error, HSTRING, PCWSTR),
+// not the `windows` crate's above, which is only used for the spooler API.
+use windows_core::Interface;
+
+/// E_ABORT as the HRESULT WebView2's errors carry.
+const ABORTED: windows_core::HRESULT = windows_core::HRESULT(E_ABORT.0);
 
 pub async fn get_printers() -> Result<Vec<PrinterInfo>, String> {
     tauri::async_runtime::spawn_blocking(list_printers).await.map_err(|e| e.to_string())?
@@ -54,7 +61,7 @@ fn default_printer() -> Option<String> {
 
 pub async fn print(window: WebviewWindow, options: Option<PrintJobOptions>) -> Result<(), String> {
     run_on_webview(&window, move |webview, reply| {
-        let com = |e: windows::core::Error| format!("Printing failed: {}", e.message());
+        let com = |e: windows_core::Error| format!("Printing failed: {}", e.message());
         let core = unsafe { webview.controller().CoreWebView2() }.map_err(com)?;
         let core: ICoreWebView2_16 = core.cast().map_err(|_| "Printing needs a newer WebView2 Runtime.".to_string())?;
         match options.filter(|o| !o.show_system_dialog) {
@@ -71,13 +78,13 @@ fn print_directly(
     environment: &ICoreWebView2Environment,
     options: &PrintJobOptions,
     reply: Reply,
-) -> windows::core::Result<()> {
+) -> windows_core::Result<()> {
     let environment: ICoreWebView2Environment6 = environment.cast()?;
     let settings: ICoreWebView2PrintSettings2 = unsafe { environment.CreatePrintSettings()? }.cast()?;
     let (width, height) = options.paper_inches();
     unsafe {
         if let Some(printer) = options.printer() {
-            settings.SetPrinterName(&HSTRING::from(printer))?;
+            settings.SetPrinterName(&windows_core::HSTRING::from(printer))?;
         }
         settings.SetCopies(options.copies() as i32)?;
         settings.SetCollation(if options.collate { COREWEBVIEW2_PRINT_COLLATION_COLLATED } else { COREWEBVIEW2_PRINT_COLLATION_UNCOLLATED })?;
@@ -112,13 +119,13 @@ fn print_directly(
 /// dialog closes and the pages are rendered. A script run after it completes
 /// only once the page is free again, so its completion tells when the renderer
 /// may clear the print layout.
-fn system_dialog(core: &ICoreWebView2_16, reply: Reply) -> windows::core::Result<()> {
+fn system_dialog(core: &ICoreWebView2_16, reply: Reply) -> windows_core::Result<()> {
     unsafe { core.ShowPrintUI(COREWEBVIEW2_PRINT_DIALOG_KIND_SYSTEM)? };
     let handler = ExecuteScriptCompletedHandler::create(Box::new(move |_, _| {
         reply.send(Ok(()));
         Ok(())
     }));
-    unsafe { core.ExecuteScript(w!("0"), &handler) }
+    unsafe { core.ExecuteScript(windows_core::w!("0"), &handler) }
 }
 
 /// Windows DEVMODE paper IDs (DMPAPER_*) for the app's paper sizes.
@@ -238,10 +245,10 @@ fn duplex(duplex: Duplex) -> COREWEBVIEW2_PRINT_DUPLEX {
     }
 }
 
-fn outcome(result: windows::core::Result<()>, status: COREWEBVIEW2_PRINT_STATUS, printer: Option<&str>) -> Result<(), String> {
+fn outcome(result: windows_core::Result<()>, status: COREWEBVIEW2_PRINT_STATUS, printer: Option<&str>) -> Result<(), String> {
     let printer = printer.map_or_else(|| "The default printer".to_string(), |name| format!("The printer \u{201c}{name}\u{201d}"));
     match result {
-        Err(e) if e.code() == E_ABORT => Err("Another print job is still being prepared. Try again in a moment.".into()),
+        Err(e) if e.code() == ABORTED => Err("Another print job is still being prepared. Try again in a moment.".into()),
         Err(e) => Err(format!("Printing failed: {}", e.message())),
         Ok(()) if status == COREWEBVIEW2_PRINT_STATUS_SUCCEEDED => Ok(()),
         Ok(()) if status == COREWEBVIEW2_PRINT_STATUS_PRINTER_UNAVAILABLE => {
@@ -279,7 +286,7 @@ mod tests {
         let unavailable = outcome(Ok(()), COREWEBVIEW2_PRINT_STATUS_PRINTER_UNAVAILABLE, Some("Office")).unwrap_err();
         assert!(unavailable.contains("\u{201c}Office\u{201d} isn't available"), "{unavailable}");
         assert!(outcome(Ok(()), COREWEBVIEW2_PRINT_STATUS_OTHER_ERROR, None).unwrap_err().starts_with("The default printer"));
-        assert!(outcome(Err(E_ABORT.into()), COREWEBVIEW2_PRINT_STATUS_OTHER_ERROR, None).unwrap_err().contains("Another print job"));
+        assert!(outcome(Err(ABORTED.into()), COREWEBVIEW2_PRINT_STATUS_OTHER_ERROR, None).unwrap_err().contains("Another print job"));
     }
 
     #[test]

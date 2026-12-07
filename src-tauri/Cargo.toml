@@ -13,7 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
@@ -34,14 +34,16 @@ lopdf = { version = "0.47", default-features = false }
 [target.'cfg(windows)'.dependencies]
 # Printing through the WebView2 COM API; the same versions wry already uses.
 webview2-com = "0.39"
-windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing"] }
+# WebView2's COM types are windows-core 0.62 (webview2-com 0.39); this must match webview2-com's.
+windows-core = "0.62"
+windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing"] }
 # Default-viewer checks (registry, file associations).
-windows-sys = { version = "0.61", features = ["Win32_System_Registry", "Win32_UI_Shell"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Registry", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Printing through WebKitGTK; the same versions wry already uses.
-webkit2gtk = "2.0"
-gtk = "0.18"
+webkit2gtk = "3"
+gtk = "0.19"
 
 [dev-dependencies]
 # The AI tests' mock HTTP server.

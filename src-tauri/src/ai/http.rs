@@ -109,7 +109,10 @@ pub async fn read_sse(
 pub fn client() -> reqwest::Client {
     static PROVIDER: Once = Once::new();
     PROVIDER.call_once(|| {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        // Deprecated in rustls 0.23.48 only because ring has no post-quantum key
+        // exchange; aws-lc-rs would need cmake/NASM on the Windows build.
+        #[allow(deprecated)]
+        let _ =rustls::crypto::ring::default_provider().install_default();
     });
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(30))

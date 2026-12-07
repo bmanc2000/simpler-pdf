@@ -11,8 +11,6 @@ all-features = false
 unmaintained = "all"
 yanked = "deny"
 ignore = [
-  # Through glib-macros 0.18 (GTK 3 bindings that tauri/wry pin on Linux); build-time proc-macro only.
-  { id = "RUSTSEC-2024-0370", reason = "proc-macro-error: only via gtk-rs 0.18, which Tauri 2 pins; no upgrade until Tauri moves off GTK 3 bindings" },
   # zbus 5 (tauri-plugin-opener, tauri-plugin-single-instance, keyring's Secret Service store) still uses
   # these split-out crates; they were merged into zbus 6. No vulnerability, just no standalone maintenance.
   { id = "RUSTSEC-2026-0370", reason = "zvariant: needed by zbus 5, which the Tauri plugins and keyring depend on" },
