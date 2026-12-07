@@ -12,7 +12,7 @@ const MIDDLE_HELD = 4; // PointerEvent.buttons bit for the middle button
 /** The parts of an element panning uses (so it can be tested without a DOM). */
 export type PanScroller = Pick<
   HTMLElement,
-  "scrollLeft" | "scrollTop" | "classList" | "addEventListener" | "removeEventListener" | "setPointerCapture" | "releasePointerCapture" | "hasPointerCapture"
+  "scrollLeft" | "scrollTop" | "isConnected" | "classList" | "setPointerCapture" | "releasePointerCapture" | "hasPointerCapture"
 >;
 
 /** Leave the middle button alone on form fields and editable text (e.g. paste on Linux). */
@@ -25,7 +25,8 @@ function isEditable(target: EventTarget | null): boolean {
 /**
  * Middle-button "grab to pan": instead of the browser's autoscroll, dragging with the
  * middle button held moves the page along with the pointer, like a hand tool.
- * `scrollerFor` picks the scroll container under a pointerdown target (or none).
+ * `scrollerFor` picks the scroll container under a pointerdown target (or none);
+ * `win` is the window, which gets the moves and the release.
  * A middle click without a drag still reaches the page as usual (e.g. on a link);
  * after a drag, the trailing auxclick is swallowed.
  */
@@ -40,38 +41,46 @@ export function middleButtonPan(root: EventTarget, win: EventTarget, scrollerFor
     stopPan?.();
 
     const { pointerId } = event;
-    const start = { x: event.clientX, y: event.clientY, left: scroller.scrollLeft, top: scroller.scrollTop };
+    const start = { x: event.clientX, y: event.clientY };
+    const last = { ...start };
     let dragged = false;
-    try {
-      scroller.setPointerCapture(pointerId);
-    } catch {
-      // Not a live pointer (e.g. a synthetic event): moves still reach the container.
-    }
-    scroller.classList.add(PANNING_CLASS);
 
     const onMove = (e: PointerEvent) => {
       if (e.pointerId !== pointerId) return;
-      // Middle released while another button stays down: no pointerup for it.
-      if (!(e.buttons & MIDDLE_HELD)) return end(e);
-      const dx = e.clientX - start.x;
-      const dy = e.clientY - start.y;
-      if (!dragged && Math.hypot(dx, dy) < DRAG_THRESHOLD) return;
-      dragged = true;
-      scroller.scrollLeft = start.left - dx;
-      scroller.scrollTop = start.top - dy;
+      // Middle released while another button stays down (no pointerup for it), or the
+      // tab was closed or moved to another group mid-pan.
+      if (!(e.buttons & MIDDLE_HELD) || !scroller.isConnected) return end(e);
+      if (!dragged) {
+        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) < DRAG_THRESHOLD) return;
+        // Only now: capturing on press would send a plain middle click (e.g. on a link) to
+        // the container instead, and flash the grabbing cursor.
+        dragged = true;
+        try {
+          scroller.setPointerCapture(pointerId);
+        } catch {
+          // Not a live pointer (e.g. a synthetic event): moves still reach the window.
+        }
+        scroller.classList.add(PANNING_CLASS);
+      }
+      // Relative to the last move, so scrolling by other means mid-pan (zoom, keys) sticks.
+      scroller.scrollLeft -= e.clientX - last.x;
+      scroller.scrollTop -= e.clientY - last.y;
+      last.x = e.clientX;
+      last.y = e.clientY;
     };
     const swallowClick = (e: Event) => {
       if ((e as MouseEvent).button !== MIDDLE) return;
       e.preventDefault();
       e.stopPropagation();
     };
+    // On the window: moves before the capture starts may leave the container, and
+    // lostpointercapture goes to the document once the container leaves the DOM.
+    const events = ["pointermove", "pointerup", "pointercancel", "lostpointercapture"] as const;
+    const handlers = { pointermove: onMove, pointerup: end, pointercancel: end, lostpointercapture: end };
     const stop = () => {
       stopPan = null;
       scroller.classList.remove(PANNING_CLASS);
-      scroller.removeEventListener("pointermove", onMove as EventListener);
-      scroller.removeEventListener("pointerup", end as EventListener);
-      scroller.removeEventListener("pointercancel", end as EventListener);
-      scroller.removeEventListener("lostpointercapture", end as EventListener);
+      for (const type of events) win.removeEventListener(type, handlers[type] as EventListener);
       try {
         if (scroller.hasPointerCapture(pointerId)) scroller.releasePointerCapture(pointerId);
       } catch {
@@ -89,13 +98,12 @@ export function middleButtonPan(root: EventTarget, win: EventTarget, scrollerFor
       }
     }
 
-    scroller.addEventListener("pointermove", onMove as EventListener);
-    scroller.addEventListener("pointerup", end as EventListener);
-    scroller.addEventListener("pointercancel", end as EventListener);
-    scroller.addEventListener("lostpointercapture", end as EventListener);
+    for (const type of events) win.addEventListener(type, handlers[type] as EventListener);
     stopPan = stop;
   };
-  // Browsers that still send mousedown after a cancelled pointerdown: no autoscroll there either.
+  // Cancelling pointerdown normally stops the mousedown that would follow it (and with it
+  // autoscroll). Engines that send mousedown anyway, or send only mouse events, are
+  // covered here: cancel it over a document as well.
   const onMouseDown = (event: MouseEvent) => {
     if (event.button === MIDDLE && !isEditable(event.target) && scrollerFor(event.target)) event.preventDefault();
   };
