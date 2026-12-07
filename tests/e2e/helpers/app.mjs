@@ -1,5 +1,5 @@
 // Launching the app and small DOM helpers shared by the specs.
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { mkdir } from "node:fs/promises";
 import path from "node:path";
 import { browser } from "@wdio/globals";
@@ -26,6 +26,18 @@ export async function launch(...files) {
 export function openFromSecondInstance(files, cwd = root) {
   const result = spawnSync(application, files, { cwd, timeout: 30000 });
   if (result.status !== 0) throw new Error(`The second instance exited with ${result.status}: ${result.stderr}`);
+}
+
+/**
+ * Like openFromSecondInstance, without waiting, so several launches can run at once
+ * (as when Explorer opens a multi-selection). Resolves to the launch's exit code.
+ */
+export function startSecondInstance(files, cwd = root) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(application, files, { cwd, timeout: 30000, stdio: "ignore" });
+    child.on("error", reject);
+    child.on("exit", (code, signal) => resolve(code ?? signal));
+  });
 }
 
 /** Waits until `fn` (run in the page) returns something truthy, and returns it. */

@@ -209,6 +209,22 @@ mod tests {
     }
 
     #[test]
+    fn several_paths_in_one_launch_keep_their_order() {
+        let dir = std::env::temp_dir().join(format!("simpler-pdf-many-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let names = ["c.pdf", "a b.pdf", "b.pdf"];
+        for name in names {
+            std::fs::write(dir.join(name), b"%PDF").unwrap();
+        }
+        // As a forwarded launch passes them: the executable is skipped by the caller, the
+        // rest may mix absolute and relative paths.
+        let args = vec![dir.join("c.pdf").to_string_lossy().into_owned(), "a b.pdf".into(), "b.pdf".into()];
+        let found = pdf_paths_from_args(args, &dir);
+        assert_eq!(found, names.iter().map(|n| dir.join(n)).collect::<Vec<_>>());
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
     fn differently_spelled_paths_to_one_file_are_equal() {
         let dir = std::env::temp_dir().join(format!("simpler-pdf-spelling-{}", std::process::id()));
         std::fs::create_dir_all(dir.join("sub")).unwrap();

@@ -2,37 +2,43 @@ mod ai;
 mod annotate;
 mod default_app;
 mod files;
+mod launch;
 mod menu;
 mod print;
 mod saving;
 mod windows;
 
 use files::{Staging, pdf_paths_from_args};
+use launch::LaunchQueue;
 use std::path::PathBuf;
+use tauri::Manager;
 use windows::Windows;
 
 pub fn run() {
     tauri::Builder::default()
-        // First: a second launch (e.g. "Open with") hands its files to this instance.
+        // First: a second launch (e.g. "Open" on several files in Explorer, which starts one
+        // process per file) hands its files to this instance. This can run on the main thread
+        // in the middle of building a window, so it only queues them (see launch.rs).
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
             let paths = pdf_paths_from_args(argv.into_iter().skip(1), &PathBuf::from(cwd));
-            let handle = app.clone();
-            tauri::async_runtime::spawn(windows::open_paths(handle, paths));
-            windows::focus(app);
+            launch::forwarded(app, paths);
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(Staging::default())
         .manage(Windows::default())
+        .manage(LaunchQueue::default())
         .menu(menu::build)
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .setup(|app| {
             ai::setup(app.handle())?;
             let handle = app.handle().clone();
-            windows::create_window(&handle, None, None)?;
+            // This process's own files go first; launches forwarded while the window is
+            // being built queue up behind them.
             let cwd = std::env::current_dir().unwrap_or_default();
-            let paths = pdf_paths_from_args(std::env::args().skip(1), &cwd);
-            tauri::async_runtime::spawn(windows::open_paths(handle, paths));
+            app.state::<LaunchQueue>().push(pdf_paths_from_args(std::env::args().skip(1), &cwd));
+            windows::create_window(&handle, None, None)?;
+            launch::start(&handle);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

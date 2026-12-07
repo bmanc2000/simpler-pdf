@@ -150,7 +150,9 @@ src-tauri/target/debug/simpler-pdf tests/fixtures/sample.pdf   # .exe on Windows
 ```
 
 The app is single-instance: launching it again (e.g. *Open with*) hands the
-files to the running instance.
+files to the running instance. Opening several files at once (for example a
+multi-selection in Explorer, which starts the app once per file) opens them all
+as tabs in one window.
 
 ### Packaging
 
@@ -304,6 +306,7 @@ Linux) adds a real print job. Screenshots go to `tests/e2e/artifacts/`.
 src-tauri/           Rust backend (Tauri 2)
   src/lib.rs         app setup, plugins and the command list
   src/windows.rs     windows, tabs moving between windows, file opening
+  src/launch.rs      files the OS asks to open; second launches handed over by the single-instance plugin
   src/files.rs       staging file bytes for the renderer
   src/annotate.rs    comments: writing annotations into a PDF as an incremental update
   src/saving.rs      Save / Save As
@@ -318,6 +321,7 @@ src/                 Renderer (runs in the Tauri web view or a plain browser)
   app.ts             composition root: wires services together and loads plugins
   workspace/         tabs, side-by-side groups, tab drag and drop, ActiveViewer facade
   core/              framework: commands + keybindings, event bus, plugin manager
+  core/startup.ts    tells the host the renderer is ready, even if a startup step fails
   host/              environment abstraction (Tauri vs. web)
   viewer/            DocumentViewer, a thin wrapper over the pdf.js PDFViewer
   ui/                toolbar, sidebar, dialogs/toasts, About dialog, brand mark

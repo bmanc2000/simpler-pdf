@@ -2,6 +2,7 @@ import { CommandRegistry, formatKeybinding, KeybindingService } from "./core/com
 import { DisposableStore } from "./core/disposable";
 import { EventBus } from "./core/event-bus";
 import { PluginManager, type AppEvents, type Plugin, type PluginContext } from "./core/plugin";
+import { readyAfter } from "./core/startup";
 import type { Host, OpenedFile, TabPayload } from "./host";
 import { showAbout } from "./ui/about";
 import { brandMark } from "./ui/brand";
@@ -95,11 +96,20 @@ export class App {
   }
 
   async start(): Promise<void> {
-    this.workspace.windowId = await this.host.windowId();
-    await this.plugins.activateAll();
-    this.toolbar.refresh();
-    this.host.setTitle(APP_NAME);
-    this.host.ready();
+    // Whatever goes wrong here, still tell the host we're ready: the desktop window
+    // stays hidden until then, and files opened from the OS wait for it.
+    await readyAfter(async () => {
+      // Without its id the window still works (only dragging tabs between windows needs it).
+      try {
+        this.workspace.windowId = await this.host.windowId();
+      } catch (error) {
+        console.error("Could not get the window id", error);
+      }
+      // Reports each plugin that fails, and carries on with the others.
+      await this.plugins.activateAll();
+      this.toolbar.refresh();
+      this.host.setTitle(APP_NAME);
+    }, () => this.host.ready());
   }
 
   /**
