@@ -2,8 +2,9 @@
 
 Simple PDF has a small core (open a document, show it) and puts everything else
 in plugins: the bookmarks, thumbnails and comments panels, find, print, zoom,
-page navigation, and the Ask AI panel. New features use the same API, so look at
-[`src/plugins/`](../src/plugins) for working examples.
+page navigation, middle-button grab to pan, and the Ask AI panel. New features
+use the same API, so look at [`src/plugins/`](../src/plugins) for working
+examples.
 
 ## Anatomy
 
