@@ -99,7 +99,13 @@ export class App {
     // Whatever goes wrong here, still tell the host we're ready: the desktop window
     // stays hidden until then, and files opened from the OS wait for it.
     await readyAfter(async () => {
-      this.workspace.windowId = await this.host.windowId();
+      // Without its id the window still works (only dragging tabs between windows needs it).
+      try {
+        this.workspace.windowId = await this.host.windowId();
+      } catch (error) {
+        console.error("Could not get the window id", error);
+      }
+      // Reports each plugin that fails, and carries on with the others.
       await this.plugins.activateAll();
       this.toolbar.refresh();
       this.host.setTitle(APP_NAME);

@@ -23,7 +23,10 @@ type Pending = Box<dyn FnOnce(&AppHandle, &str) + Send>;
 
 #[derive(Default)]
 struct WindowState {
+    /// The renderer has reported ready (see `renderer_ready`).
     ready: bool,
+    /// Shown by the SHOW_ANYWAY_AFTER fallback while still not ready.
+    shown: bool,
     queue: Vec<Pending>,
 }
 
@@ -35,7 +38,7 @@ pub struct Windows {
     next_request: AtomicU64,
     hand_overs: Mutex<HashMap<u64, oneshot::Sender<HandOver>>>,
     /// Serialises file opening, so tabs appear in the order files were given.
-    pub open_lock: tokio::sync::Mutex<()>,
+    open_lock: tokio::sync::Mutex<()>,
 }
 
 /// How long a new window may stay hidden waiting for its renderer's "ready" before it
@@ -158,7 +161,13 @@ pub fn create_window(app: &AppHandle, at: Option<ScreenPoint>, size: Option<(f64
     let hidden = label.clone();
     tauri::async_runtime::spawn(async move {
         tokio::time::sleep(SHOW_ANYWAY_AFTER).await;
-        let waiting = handle.state::<Windows>().state.lock().unwrap().get(&hidden).is_some_and(|entry| !entry.ready);
+        let waiting = match handle.state::<Windows>().state.lock().unwrap().get_mut(&hidden) {
+            Some(entry) if !entry.ready => {
+                entry.shown = true;
+                true
+            }
+            _ => false,
+        };
         if waiting && let Some(window) = handle.get_webview_window(&hidden) {
             log::warn!("{hidden}: renderer not ready after {SHOW_ANYWAY_AFTER:?}; showing the window anyway");
             let _ = window.show();
@@ -207,7 +216,12 @@ pub fn deliver(app: &AppHandle, label: &str, send: impl FnOnce(&AppHandle, &str)
             drop(state);
             send(app, label);
         }
-        Some(entry) => entry.queue.push(Box::new(send)),
+        Some(entry) => {
+            if entry.shown {
+                log::warn!("{label}: renderer still not ready; holding what was sent to it until it is");
+            }
+            entry.queue.push(Box::new(send));
+        }
         None => {}
     }
 }
@@ -248,13 +262,24 @@ pub fn send_command(app: &AppHandle, command_id: &str) {
     deliver(app, &label, move |app, label| emit_to(app, label, "app-command", command));
 }
 
-/// Opens files (in order) as tabs in the target window and returns its label. The
-/// caller holds `Windows::open_lock` (see launch::flush).
-pub fn open_paths(app: &AppHandle, paths: Vec<PathBuf>) -> String {
+/// Opens the files `take` returns (in order) as tabs in the target window, after
+/// bringing it to the front. `take` runs under a lock that serialises opening, so
+/// files taken by one call all appear before those of the next. The window is raised
+/// before the files are read: Windows lets this app take the foreground only until the
+/// user's next input, so it mustn't wait for large files.
+pub async fn open_queued(app: &AppHandle, take: impl FnOnce() -> Vec<PathBuf>) {
+    let windows = app.state::<Windows>();
+    let _guard = windows.open_lock.lock().await;
+    let paths = take();
     let label = target_window(app);
+    reveal(app, &label);
     for path in paths {
-        let staging = app.state::<Staging>();
-        match read_and_stage(&staging, &path) {
+        let reader = app.clone();
+        let read = {
+            let path = path.clone();
+            tauri::async_runtime::spawn_blocking(move || read_and_stage(&reader.state::<Staging>(), &path)).await
+        };
+        match read.unwrap_or_else(|error| Err(std::io::Error::other(error.to_string()))) {
             Ok(file) => deliver(app, &label, move |app, label| emit_to(app, label, "file-opened", file)),
             Err(error) => {
                 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
@@ -266,14 +291,14 @@ pub fn open_paths(app: &AppHandle, paths: Vec<PathBuf>) -> String {
             }
         }
     }
-    label
 }
 
-/// Brings a window to the front. One whose renderer isn't ready yet is left alone:
-/// `renderer_ready` shows and focuses it (or the SHOW_ANYWAY_AFTER fallback does).
-pub fn reveal(app: &AppHandle, label: &str) {
-    let ready = app.state::<Windows>().state.lock().unwrap().get(label).is_some_and(|entry| entry.ready);
-    if !ready {
+/// Brings a window to the front. One that is still hidden waiting for its renderer
+/// is left alone: `renderer_ready` shows and focuses it (or the SHOW_ANYWAY_AFTER
+/// fallback does, after which it is raised like any other).
+fn reveal(app: &AppHandle, label: &str) {
+    let visible = app.state::<Windows>().state.lock().unwrap().get(label).is_some_and(|entry| entry.ready || entry.shown);
+    if !visible {
         return;
     }
     if let Some(window) = app.get_webview_window(label) {
@@ -300,15 +325,19 @@ pub fn raw_request<T: for<'de> Deserialize<'de>>(request: &Request<'_>) -> Resul
 #[tauri::command]
 pub fn renderer_ready(app: AppHandle, window: WebviewWindow) {
     let label = window.label().to_string();
-    let pending = {
+    let (first, pending) = {
         let windows = app.state::<Windows>();
         let mut state = windows.state.lock().unwrap();
         let Some(entry) = state.get_mut(&label) else { return };
+        let first = !entry.ready;
         entry.ready = true;
-        std::mem::take(&mut entry.queue)
+        (first, std::mem::take(&mut entry.queue))
     };
-    let _ = window.show();
-    let _ = window.set_focus();
+    // Only when the window first appears: a reload in the background mustn't steal focus.
+    if first {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
     for send in pending {
         send(&app, &label);
     }

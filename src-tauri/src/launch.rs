@@ -49,7 +49,10 @@ impl LaunchQueue {
 /// The single-instance callback: another launch's files (possibly none, e.g. the app
 /// was started again from the Start menu). Safe to call re-entrantly on the main thread.
 pub fn forwarded(app: &AppHandle, paths: Vec<PathBuf>) {
-    let Some(queue) = app.try_state::<LaunchQueue>() else { return };
+    let Some(queue) = app.try_state::<LaunchQueue>() else {
+        log::warn!("a second launch's files arrived before the launch queue exists; not opening {paths:?}");
+        return;
+    };
     if queue.push(paths) {
         tauri::async_runtime::spawn(flush(app.clone()));
     }
@@ -61,13 +64,10 @@ pub fn start(app: &AppHandle) {
     tauri::async_runtime::spawn(flush(app.clone()));
 }
 
-/// Opens everything queued as tabs in the target window, and brings it to the front.
+/// Brings the target window to the front and opens everything queued in it as tabs.
+/// Every flush raises the window, even when another flush already took the paths.
 async fn flush(app: AppHandle) {
-    let windows = app.state::<crate::windows::Windows>();
-    let _guard = windows.open_lock.lock().await;
-    let paths = app.state::<LaunchQueue>().take();
-    let label = crate::windows::open_paths(&app, paths);
-    crate::windows::reveal(&app, &label);
+    crate::windows::open_queued(&app, || app.state::<LaunchQueue>().take()).await;
 }
 
 #[cfg(test)]
@@ -118,5 +118,50 @@ mod tests {
         let mut expected: Vec<_> = (0..16).map(|i| p(&format!("{i}.pdf"))).collect();
         expected.sort();
         assert_eq!(taken, expected);
+    }
+
+    /// Setup's start() races launches forwarded from other threads. As in the app, a push
+    /// that returns true flushes (takes) afterwards, and start() is followed by a flush.
+    /// Every path must be taken by exactly one flush, and none left behind.
+    #[test]
+    fn start_racing_launches_loses_and_duplicates_nothing() {
+        use std::sync::{Arc, Barrier};
+        for _ in 0..200 {
+            let queue = Arc::new(LaunchQueue::default());
+            let barrier = Arc::new(Barrier::new(9));
+            let launches: Vec<_> = (0..8)
+                .map(|i| {
+                    let (queue, barrier) = (queue.clone(), barrier.clone());
+                    std::thread::spawn(move || {
+                        barrier.wait();
+                        let mut flushed = Vec::new();
+                        for j in 0..4 {
+                            if queue.push(vec![p(&format!("{i}-{j}.pdf"))]) {
+                                flushed.extend(queue.take());
+                            }
+                        }
+                        flushed
+                    })
+                })
+                .collect();
+            let setup = {
+                let (queue, barrier) = (queue.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    queue.start();
+                    queue.take()
+                })
+            };
+            let mut taken = setup.join().unwrap();
+            for launch in launches {
+                taken.extend(launch.join().unwrap());
+            }
+            assert!(queue.take().is_empty(), "a path was left in the queue");
+            let count = taken.len();
+            taken.sort();
+            taken.dedup();
+            assert_eq!(taken.len(), count, "a path was opened twice");
+            assert_eq!(count, 32, "a path was lost");
+        }
     }
 }
