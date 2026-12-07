@@ -32,11 +32,10 @@ sha2 = "0.11"
 lopdf = { version = "0.47", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-# Printing through the WebView2 COM API; the same versions wry already uses.
+# Printing through the WebView2 COM API. webview2-com and windows must be the versions
+# wry/webview2-com use (their COM types are shared), so they move together with Tauri.
 webview2-com = "0.39"
-# WebView2's COM types are windows-core 0.62 (webview2-com 0.39); this must match webview2-com's.
-windows-core = "0.62"
-windows = { version = "0.101", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing"] }
+windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing"] }
 # Default-viewer checks (registry, file associations).
 windows-sys = { version = "0.101", features = ["Win32_System_Registry", "Win32_UI_Shell"] }
 

@@ -16,6 +16,17 @@ updates:
     groups:
       cargo-minor-patch:
         update-types: [minor, patch]
+    # These must stay on the versions Tauri/wry use (shared WebView2 COM and GTK types),
+    # so they move only together with a Tauri update. Patch releases are still offered.
+    ignore:
+      - dependency-name: windows
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: webview2-com
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: gtk
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
+      - dependency-name: webkit2gtk
+        update-types: ["version-update:semver-major", "version-update:semver-minor"]
 
   - package-ecosystem: github-actions
     directory: /

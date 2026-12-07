@@ -122,7 +122,7 @@ Use the bar's **Make default** button or *File → Make Default PDF Viewer…*:
 ### Requirements
 
 - Node.js 26 or newer (`.nvmrc`)
-- Rust (stable; the crate uses edition 2024)
+- Rust 1.94 or newer (stable; the crate uses edition 2024)
 - **Windows:** the WebView2 runtime (preinstalled on Windows 10/11) and the
   Visual Studio C++ build tools
 - **Linux (Ubuntu/Debian):**
