@@ -22,6 +22,10 @@ the work.
    README.md, docs/ and code comments so they match the final behaviour.
 5. The main session keeps each PR's description up to date and watches CI.
 
+The draft PR is opened as soon as the implementer pushes, so CI runs while the
+review happens. It stays a draft until the review findings and the docs are
+done; only then is it marked ready and merged.
+
 Small changes that are not features or fixes (a lockfile bump for a security
 advisory, a typo, this file) don't need the full workflow.
 
@@ -40,6 +44,10 @@ advisory, a typo, this file) don't need the full workflow.
 
 - When updating `package-lock.json`, make sure your npm didn't strip the `libc`
   fields; keep only the intended version changes.
+- `windows`, `webview2-com`, `gtk` and `webkit2gtk` must stay on the versions
+  Tauri/wry use (their types are shared), so they move together with a Tauri
+  update. Dependabot ignores their minor and major updates.
+- The minimum Rust version is 1.94 (tauri-plugin-dialog 2.9, tauri-plugin-fs 2.8).
 - The e2e jobs have known flaky failures on `main`: WebDriver session-start
   timeouts on Linux, and new windows that don't render in time in
   `tabs.e2e.mjs` on Windows. Compare with `main` before blaming a PR.
