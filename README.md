@@ -49,6 +49,8 @@ the time.
   file can go back and forth between reviewers: replies made in Acrobat or
   other PDF apps show up in the same threads, and theirs show ours. See
   [Comments](#comments).
+- **Grab to pan.** Hold the middle mouse button and drag: the page moves with
+  the pointer, as if you had grabbed it, instead of scrolling toward it.
 - **Find** (`Ctrl/⌘+F`) highlights every match. **Drag and drop** a PDF anywhere on the window to
   open it, or use *Open With* / the command line.
 - **Ask AI about the document.** The ✦ toolbar button (or `Shift+Mod+A`) opens
@@ -265,6 +267,7 @@ can use several at once:
 | Fit page / actual size / fit width | `Mod+0` / `Mod+1` / `Mod+2` |
 | Previous / next page | `←` / `→` |
 | First / last page | `Home` / `End` |
+| Move the page (pan) | Hold the middle mouse button and drag |
 | Go to page | `Shift+Mod+N` |
 | Close tab | `Mod+W` (or middle-click the tab) |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` (or `Ctrl+PageDown` / `Ctrl+PageUp`) |
