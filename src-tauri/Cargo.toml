@@ -1,6 +1,6 @@
 [package]
 name = "simpler-pdf"
-version = "1.3.0"
+version = "1.3.1"
 description = "A small, fast PDF reader"
 edition = "2024"
 license = "MIT"
@@ -13,7 +13,7 @@ crate-type = ["staticlib", "cdylib", "rlib"]
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = [] }
+tauri = { version = "2.13", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-single-instance = "2"
@@ -32,16 +32,17 @@ sha2 = "0.11"
 lopdf = { version = "0.47", default-features = false }
 
 [target.'cfg(windows)'.dependencies]
-# Printing through the WebView2 COM API; the same versions wry already uses.
+# Printing through the WebView2 COM API. webview2-com and windows must be the versions
+# wry/webview2-com use (their COM types are shared), so they move together with Tauri.
 webview2-com = "0.39"
 windows = { version = "0.62", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Graphics_Printing"] }
 # Default-viewer checks (registry, file associations).
-windows-sys = { version = "0.61", features = ["Win32_System_Registry", "Win32_UI_Shell"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Registry", "Win32_UI_Shell"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 # Printing through WebKitGTK; the same versions wry already uses.
-webkit2gtk = "2.0"
-gtk = "0.18"
+webkit2gtk = "3"
+gtk = "0.19"
 
 [dev-dependencies]
 # The AI tests' mock HTTP server.

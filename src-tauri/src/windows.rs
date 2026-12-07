@@ -23,7 +23,10 @@ type Pending = Box<dyn FnOnce(&AppHandle, &str) + Send>;
 
 #[derive(Default)]
 struct WindowState {
+    /// The renderer has reported ready (see `renderer_ready`).
     ready: bool,
+    /// Shown by the SHOW_ANYWAY_AFTER fallback while still not ready.
+    shown: bool,
     queue: Vec<Pending>,
 }
 
@@ -37,6 +40,11 @@ pub struct Windows {
     /// Serialises file opening, so tabs appear in the order files were given.
     open_lock: tokio::sync::Mutex<()>,
 }
+
+/// How long a new window may stay hidden waiting for its renderer's "ready" before it
+/// is shown anyway, so a renderer that never reports ready can't leave the app running
+/// with no visible window (which would also swallow every later "Open").
+const SHOW_ANYWAY_AFTER: Duration = Duration::from_secs(5);
 
 pub fn label_for(id: u32) -> String {
     format!("w{id}")
@@ -124,7 +132,13 @@ pub fn create_window(app: &AppHandle, at: Option<ScreenPoint>, size: Option<(f64
         // A torn-off tab's window appears under the cursor, holding it by the tab strip.
         builder = builder.position(at.x - 120.0, at.y - 60.0);
     }
-    let window = builder.build()?;
+    let window = match builder.build() {
+        Ok(window) => window,
+        Err(error) => {
+            windows.state.lock().unwrap().remove(&label);
+            return Err(error);
+        }
+    };
 
     let handle = app.clone();
     let event_label = label.clone();
@@ -141,6 +155,24 @@ pub fn create_window(app: &AppHandle, at: Option<ScreenPoint>, size: Option<(f64
             }
         }
         _ => {}
+    });
+
+    let handle = app.clone();
+    let hidden = label.clone();
+    tauri::async_runtime::spawn(async move {
+        tokio::time::sleep(SHOW_ANYWAY_AFTER).await;
+        let waiting = match handle.state::<Windows>().state.lock().unwrap().get_mut(&hidden) {
+            Some(entry) if !entry.ready => {
+                entry.shown = true;
+                true
+            }
+            _ => false,
+        };
+        if waiting && let Some(window) = handle.get_webview_window(&hidden) {
+            log::warn!("{hidden}: renderer not ready after {SHOW_ANYWAY_AFTER:?}; showing the window anyway");
+            let _ = window.show();
+            let _ = window.set_focus();
+        }
     });
     Ok(window)
 }
@@ -184,7 +216,12 @@ pub fn deliver(app: &AppHandle, label: &str, send: impl FnOnce(&AppHandle, &str)
             drop(state);
             send(app, label);
         }
-        Some(entry) => entry.queue.push(Box::new(send)),
+        Some(entry) => {
+            if entry.shown {
+                log::warn!("{label}: renderer still not ready; holding what was sent to it until it is");
+            }
+            entry.queue.push(Box::new(send));
+        }
         None => {}
     }
 }
@@ -196,19 +233,27 @@ pub fn emit_to<S: Serialize + Clone>(app: &AppHandle, label: &str, event: &str, 
 }
 
 /// The window that should receive files and menu commands (creating one if none is open).
+///
+/// Considers every window this module created, including one still being built (it is
+/// in `state` before its webview exists, and its queue holds deliveries until its
+/// renderer is ready), so files arriving during startup never make a second window.
+/// Makes no blocking calls into the event loop, so it is safe from async tasks.
 pub fn target_window(app: &AppHandle) -> String {
     let windows = app.state::<Windows>();
-    let focused = app.webview_windows().into_iter().find(|(_, w)| w.is_focused().unwrap_or(false)).map(|(l, _)| l);
     let last = windows.last_focused.lock().unwrap().clone();
-    for label in [focused, last].into_iter().flatten() {
-        if app.get_webview_window(&label).is_some() {
-            return label;
-        }
-    }
-    if let Some(label) = app.webview_windows().keys().next() {
-        return label.clone();
+    let open: Vec<String> = windows.state.lock().unwrap().keys().cloned().collect();
+    if let Some(label) = pick_target(last.as_deref(), &open) {
+        return label;
     }
     create_window(app, None, None).map(|w| w.label().to_string()).unwrap_or_default()
+}
+
+/// The last focused window if it is still open, else the oldest open one.
+fn pick_target(last_focused: Option<&str>, open: &[String]) -> Option<String> {
+    if let Some(last) = last_focused.filter(|last| open.iter().any(|label| label == last)) {
+        return Some(last.to_string());
+    }
+    open.iter().min_by_key(|label| id_of(label)).cloned()
 }
 
 pub fn send_command(app: &AppHandle, command_id: &str) {
@@ -217,20 +262,25 @@ pub fn send_command(app: &AppHandle, command_id: &str) {
     deliver(app, &label, move |app, label| emit_to(app, label, "app-command", command));
 }
 
-/// Opens files (in order) as tabs in the target window, and focuses it.
-pub async fn open_paths(app: AppHandle, paths: Vec<PathBuf>) {
-    if paths.is_empty() {
-        return;
-    }
+/// Opens the files `take` returns (in order) as tabs in the target window, after
+/// bringing it to the front. `take` runs under a lock that serialises opening, so
+/// files taken by one call all appear before those of the next. The window is raised
+/// before the files are read: Windows lets this app take the foreground only until the
+/// user's next input, so it mustn't wait for large files.
+pub async fn open_queued(app: &AppHandle, take: impl FnOnce() -> Vec<PathBuf>) {
     let windows = app.state::<Windows>();
     let _guard = windows.open_lock.lock().await;
+    let paths = take();
+    let label = target_window(app);
+    reveal(app, &label);
     for path in paths {
-        let staging = app.state::<Staging>();
-        match read_and_stage(&staging, &path) {
-            Ok(file) => {
-                let label = target_window(&app);
-                deliver(&app, &label, move |app, label| emit_to(app, label, "file-opened", file));
-            }
+        let reader = app.clone();
+        let read = {
+            let path = path.clone();
+            tauri::async_runtime::spawn_blocking(move || read_and_stage(&reader.state::<Staging>(), &path)).await
+        };
+        match read.unwrap_or_else(|error| Err(std::io::Error::other(error.to_string()))) {
+            Ok(file) => deliver(app, &label, move |app, label| emit_to(app, label, "file-opened", file)),
             Err(error) => {
                 use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
                 app.dialog()
@@ -243,9 +293,15 @@ pub async fn open_paths(app: AppHandle, paths: Vec<PathBuf>) {
     }
 }
 
-pub fn focus(app: &AppHandle) {
-    let label = target_window(app);
-    if let Some(window) = app.get_webview_window(&label) {
+/// Brings a window to the front. One that is still hidden waiting for its renderer
+/// is left alone: `renderer_ready` shows and focuses it (or the SHOW_ANYWAY_AFTER
+/// fallback does, after which it is raised like any other).
+fn reveal(app: &AppHandle, label: &str) {
+    let visible = app.state::<Windows>().state.lock().unwrap().get(label).is_some_and(|entry| entry.ready || entry.shown);
+    if !visible {
+        return;
+    }
+    if let Some(window) = app.get_webview_window(label) {
         let _ = window.unminimize();
         let _ = window.show();
         let _ = window.set_focus();
@@ -269,14 +325,19 @@ pub fn raw_request<T: for<'de> Deserialize<'de>>(request: &Request<'_>) -> Resul
 #[tauri::command]
 pub fn renderer_ready(app: AppHandle, window: WebviewWindow) {
     let label = window.label().to_string();
-    let pending = {
+    let (first, pending) = {
         let windows = app.state::<Windows>();
         let mut state = windows.state.lock().unwrap();
         let Some(entry) = state.get_mut(&label) else { return };
+        let first = !entry.ready;
         entry.ready = true;
-        std::mem::take(&mut entry.queue)
+        (first, std::mem::take(&mut entry.queue))
     };
-    let _ = window.show();
+    // Only when the window first appears: a reload in the background mustn't steal focus.
+    if first {
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
     for send in pending {
         send(&app, &label);
     }
@@ -401,7 +462,17 @@ pub fn open_external_url(app: AppHandle, url: String) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::browser_args;
+    use super::{browser_args, pick_target};
+
+    #[test]
+    fn files_go_to_the_last_focused_window_else_the_oldest() {
+        let open = |labels: &[&str]| labels.iter().map(|l| l.to_string()).collect::<Vec<_>>();
+        assert_eq!(pick_target(Some("w3"), &open(&["w1", "w3"])), Some("w3".into()));
+        // A window still being built counts, so startup files don't make a second one.
+        assert_eq!(pick_target(None, &open(&["w1"])), Some("w1".into()));
+        assert_eq!(pick_target(Some("w2"), &open(&["w10", "w9"])), Some("w9".into()), "closed: oldest open");
+        assert_eq!(pick_target(None, &[]), None);
+    }
 
     #[test]
     fn browser_args_keep_the_defaults_and_merge_disabled_features() {

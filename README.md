@@ -49,6 +49,8 @@ the time.
   file can go back and forth between reviewers: replies made in Acrobat or
   other PDF apps show up in the same threads, and theirs show ours. See
   [Comments](#comments).
+- **Grab to pan.** Hold the middle mouse button and drag: the page moves with
+  the pointer, as if you had grabbed it, instead of scrolling toward it.
 - **Find** (`Ctrl/⌘+F`) highlights every match. **Drag and drop** a PDF anywhere on the window to
   open it, or use *Open With* / the command line.
 - **Ask AI about the document.** The ✦ toolbar button (or `Shift+Mod+A`) opens
@@ -120,7 +122,7 @@ Use the bar's **Make default** button or *File → Make Default PDF Viewer…*:
 ### Requirements
 
 - Node.js 26 or newer (`.nvmrc`)
-- Rust (stable; the crate uses edition 2024)
+- Rust 1.94 or newer (stable; the crate uses edition 2024)
 - **Windows:** the WebView2 runtime (preinstalled on Windows 10/11) and the
   Visual Studio C++ build tools
 - **Linux (Ubuntu/Debian):**
@@ -148,7 +150,9 @@ src-tauri/target/debug/simpler-pdf tests/fixtures/sample.pdf   # .exe on Windows
 ```
 
 The app is single-instance: launching it again (e.g. *Open with*) hands the
-files to the running instance.
+files to the running instance. Opening several files at once (for example a
+multi-selection in Explorer, which starts the app once per file) opens them all
+as tabs in one window.
 
 ### Packaging
 
@@ -265,6 +269,7 @@ can use several at once:
 | Fit page / actual size / fit width | `Mod+0` / `Mod+1` / `Mod+2` |
 | Previous / next page | `←` / `→` |
 | First / last page | `Home` / `End` |
+| Move the page (pan) | Hold the middle mouse button and drag |
 | Go to page | `Shift+Mod+N` |
 | Close tab | `Mod+W` (or middle-click the tab) |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` (or `Ctrl+PageDown` / `Ctrl+PageUp`) |
@@ -301,6 +306,7 @@ Linux) adds a real print job. Screenshots go to `tests/e2e/artifacts/`.
 src-tauri/           Rust backend (Tauri 2)
   src/lib.rs         app setup, plugins and the command list
   src/windows.rs     windows, tabs moving between windows, file opening
+  src/launch.rs      files the OS asks to open; second launches handed over by the single-instance plugin
   src/files.rs       staging file bytes for the renderer
   src/annotate.rs    comments: writing annotations into a PDF as an incremental update
   src/saving.rs      Save / Save As
@@ -315,6 +321,7 @@ src/                 Renderer (runs in the Tauri web view or a plain browser)
   app.ts             composition root: wires services together and loads plugins
   workspace/         tabs, side-by-side groups, tab drag and drop, ActiveViewer facade
   core/              framework: commands + keybindings, event bus, plugin manager
+  core/startup.ts    tells the host the renderer is ready, even if a startup step fails
   host/              environment abstraction (Tauri vs. web)
   viewer/            DocumentViewer, a thin wrapper over the pdf.js PDFViewer
   ui/                toolbar, sidebar, dialogs/toasts, About dialog, brand mark

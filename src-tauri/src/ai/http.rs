@@ -109,6 +109,9 @@ pub async fn read_sse(
 pub fn client() -> reqwest::Client {
     static PROVIDER: Once = Once::new();
     PROVIDER.call_once(|| {
+        // Deprecated in rustls 0.23.48 only because ring has no post-quantum key
+        // exchange. Switching to another provider (e.g. aws-lc-rs) is a separate decision.
+        #[allow(deprecated)]
         let _ = rustls::crypto::ring::default_provider().install_default();
     });
     reqwest::Client::builder()

@@ -307,6 +307,12 @@ body:not(.has-tabs) .toolbar-center {
   background: var(--bg-canvas);
 }
 
+/* Middle-button drag: the page follows the pointer (grab-pan plugin). */
+.viewer-container.spdf-panning,
+.viewer-container.spdf-panning * {
+  cursor: grabbing !important;
+}
+
 .viewer-overlay {
   position: absolute;
   inset: 0;
