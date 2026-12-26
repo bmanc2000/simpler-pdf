@@ -1,4 +1,4 @@
-# ![Simpler PDF](src-tauri/icons/64x64.png) Simpler PDF
+# ![Simpler PDF](src-tauri/icons/32x32.png) Simpler PDF
 
 A small, fast desktop PDF reader for Windows and Linux. It renders with the same
 engine as Firefox's built-in viewer ([pdf.js](https://mozilla.github.io/pdf.js/))
