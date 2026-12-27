@@ -45,7 +45,9 @@ describe("updates", () => {
 
   it("shows a button in every window after one check, and what's new behind it", async () => {
     await releaseUpdate(release);
-    await launch(fixture("sample.pdf"));
+    // Two, since a window closes when its last tab moves away.
+    await launch(fixture("sample.pdf"), fixture("second.pdf"));
+    await waitFor(() => document.querySelectorAll(".tab").length === 2, [], "two tabs");
     await waitForRender();
     await waitForPill();
     assert.equal(await count(".modal-backdrop"), 0, "nothing pops up");
@@ -60,8 +62,9 @@ describe("updates", () => {
     await $(`${DIALOG} [data-action="close"]`).click();
 
     // A window that opens later shows it too, without another check.
+    const main = await browser.getWindowHandle();
     await command("tab.moveToNewWindow");
-    await otherWindow(await browser.getWindowHandle());
+    await otherWindow(main);
     await waitForPill();
     await browser.pause(3000);
     assert.equal(await updateChecks(), 1);
