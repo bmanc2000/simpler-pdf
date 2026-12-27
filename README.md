@@ -207,8 +207,8 @@ A release needs:
 - **The updater's signing key.** `npx tauri signer generate` makes one. The public
   key goes into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`; the private
   key and its password only into the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Until then the workflow refuses to publish and
-  the app says it can't update itself.
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Without a matching key the
+  workflow refuses to publish; ordinary builds don't need the private key.
 
 **Back up the private key and its password** outside the repository and GitHub (secrets
 can't be read back). Installed copies accept only updates signed with it: if it is lost,
@@ -375,6 +375,7 @@ tests/unit           Vitest unit tests
 tests/e2e            WebdriverIO end-to-end tests (wdio.conf.mjs, specs/)
 tests/installer      upgrade checks for the Windows installer and the .deb (run in CI)
 scripts/             pdf.js asset copy, third-party notices, app icon, release notes and update manifest
+tools/               local npm packages for the dev tooling (see Security)
 docs/                Plugin guide
 ```
 
@@ -399,6 +400,21 @@ Dependencies are checked in CI (the `security` job): `npm audit --audit-level=mo
 and `cargo deny check` (advisories, licenses and crate sources, configured in
 `src-tauri/deny.toml`; any ignored advisory says why). Dependabot proposes weekly
 updates for npm, Cargo and the GitHub Actions, which are pinned to commit SHAs.
+
+The e2e tooling's HTML parser (`webdriverio` → `cheerio`, dev only) asks for
+releases with security advisories, so `overrides` in `package.json` puts newer
+ones under `cheerio`. Its selector packages need one export (`isTag`) that
+`domutils` 4 dropped: `tools/domutils-compat` is `domutils` 4 plus that export.
+The shim and the overrides can go once `cheerio` works with fixed releases by
+itself.
+
+One advisory is open and ignored in `deny.toml`: RUSTSEC-2026-0724 in `zbus`
+(Linux only). A crafted D-Bus message can make `zbus` stop reading its
+connection, so until the app restarts, opening another file doesn't reach it and
+saving or reading Ask AI keys fails; no data is exposed. The sender has to reach
+the session bus as the same user (or root), or be a sandboxed app allowed to talk
+to the app there. The fix is only in `zbus` 6.9, and the latest stable Tauri
+plugins and `keyring` still require 5.
 
 ## License
 
