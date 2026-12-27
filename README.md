@@ -207,8 +207,8 @@ A release needs:
 - **The updater's signing key.** `npx tauri signer generate` makes one. The public
   key goes into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`; the private
   key and its password only into the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
-  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Without a matching key the
-  workflow refuses to publish; ordinary builds don't need the private key.
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Without a matching key the workflow refuses to
+  publish; ordinary builds don't need the private key.
 
 **Back up the private key and its password** outside the repository and GitHub (secrets
 can't be read back). Installed copies accept only updates signed with it: if it is lost,
