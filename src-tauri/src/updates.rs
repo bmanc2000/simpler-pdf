@@ -590,6 +590,7 @@ mod tests {
         let endpoints = updater["endpoints"].as_array().unwrap();
         assert_eq!(endpoints.len(), 1);
         assert!(endpoints[0].as_str().unwrap().starts_with(&format!("{RELEASES_URL}/latest/download/")));
+        assert!(is_public_key(updater["pubkey"].as_str().unwrap()), "without a readable key no copy could ever update");
         assert_eq!(updater["requireSignedVersion"], true, "an old release mustn't pass for a new one");
         assert!(updater.as_object().unwrap().keys().all(|key| !key.starts_with("dangerous") && key != "allowDowngrades"));
     }

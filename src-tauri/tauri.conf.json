@@ -22,7 +22,7 @@
       "endpoints": [
         "https://github.com/bmanc2000/simpler-pdf/releases/latest/download/latest.json"
       ],
-      "pubkey": "REPLACE_WITH_UPDATER_PUBLIC_KEY",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDYwQjVCNDEwRUE0ODBFMUIKUldRYkRranFFTFMxWU83bUQwTXhiVTg4Myt4Mkc2blhMb0REaGV6Y0VoeGt2T29acFBQcGZMbHYK",
       "requireSignedVersion": true
     }
   },

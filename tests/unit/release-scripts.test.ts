@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { version } from "../../package.json";
+import tauriConfig from "../../src-tauri/tauri.conf.json";
 import { changelogSection, changelogSince, readChangelog } from "../../scripts/changelog.mjs";
 import { latestJson, parsePublicKey } from "../../scripts/latest-json.mjs";
 import { throwawayKey } from "../helpers/minisign.mjs";
@@ -74,7 +75,11 @@ describe("latest.json", () => {
     expect(() => parsePublicKey(Buffer.from(`${inner[0]}\n${inner[1]} \n`).toString("base64"))).toThrow(/isn't a public key/);
   });
 
-  it("refuses the placeholder public key", () => {
+  it("accepts the app's own public key", () => {
+    expect(() => parsePublicKey(tauriConfig.plugins.updater.pubkey)).not.toThrow();
+  });
+
+  it("refuses a placeholder instead of a public key", () => {
     expect(() => parsePublicKey("REPLACE_WITH_UPDATER_PUBLIC_KEY")).toThrow(/placeholder/);
     expect(() => latestJson({ ...input, pubkey: "" })).toThrow(/isn't a public key/);
   });
