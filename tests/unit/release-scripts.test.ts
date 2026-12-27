@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { version } from "../../package.json";
-import { changelogSection, readChangelog } from "../../scripts/changelog.mjs";
+import { changelogSection, changelogSince, readChangelog } from "../../scripts/changelog.mjs";
 import { latestJson, parsePublicKey } from "../../scripts/latest-json.mjs";
 import { throwawayKey } from "../helpers/minisign.mjs";
 
@@ -15,6 +15,14 @@ describe("changelog", () => {
   it("fails when the section is missing or empty", () => {
     expect(() => changelogSection(changelog, "1.1")).toThrow(/no section/);
     expect(() => changelogSection(changelog, "Unreleased")).toThrow(/empty/);
+  });
+
+  it("collects a version's section and the ones before it, for people who skipped some", () => {
+    const three = `${changelog}\n## 1.0.0\n\n- Zero.\n`;
+    expect(changelogSince(three, "1.10.0")).toBe("## 1.10.0 (2027-01-02)\n\n- Ten.\n- Eleven.\n\n## 1.1.0\n\n### Part\n\n- One.\n\n## 1.0.0\n\n- Zero.");
+    expect(changelogSince(three, "1.10.0", 2)).not.toContain("Zero");
+    expect(changelogSince(three, "1.0.0")).toBe("## 1.0.0\n\n- Zero.");
+    expect(() => changelogSince(three, "2.0.0")).toThrow(/no section/);
   });
 
   it("has the current version, and one for every release so far", () => {
@@ -55,6 +63,15 @@ describe("latest.json", () => {
     expect(() => latestJson(withExe({ signature: throwawayKey().sign(exe, "2.0.0") }))).toThrow(/another key/);
     expect(() => latestJson(withExe({ signature: key.sign(exe, "1.0.0") }))).toThrow(/not signed for version 2.0.0/);
     expect(() => latestJson(withExe({ signature: key.sign(exe) }))).toThrow(/not signed for version/);
+  });
+
+  it("refuses a public key the app couldn't read", () => {
+    expect(() => parsePublicKey(key.pubkey)).not.toThrow();
+    for (const spoiled of [`${key.pubkey} `, ` ${key.pubkey}`, `${key.pubkey}\n`, `${key.pubkey.slice(0, 60)}\n${key.pubkey.slice(60)}`]) {
+      expect(() => parsePublicKey(spoiled)).toThrow(/space or line break/);
+    }
+    const inner = Buffer.from(key.pubkey, "base64").toString().split("\n");
+    expect(() => parsePublicKey(Buffer.from(`${inner[0]}\n${inner[1]} \n`).toString("base64"))).toThrow(/isn't a public key/);
   });
 
   it("refuses the placeholder public key", () => {

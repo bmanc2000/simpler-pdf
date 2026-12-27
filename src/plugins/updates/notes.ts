@@ -4,9 +4,33 @@ export interface NotesLine {
   text: string;
 }
 
-/** Enough for a release's section of CHANGELOG.md; anything longer is on the release page. */
+/** Enough for a few releases' sections of CHANGELOG.md; anything longer is on the Releases page. */
 const MAX_LINES = 40;
 const MAX_LINE_LENGTH = 400;
+
+/** A released version's numbers; what follows them ("-beta.1") doesn't matter here. */
+const numbers = (version: string) => version.split(/[-+]/)[0].split(".").map(Number);
+
+function isNewer(version: string, than: string): boolean {
+  const [a, b] = [numbers(version), numbers(than)];
+  for (let i = 0; i < 3; i++) if (a[i] !== b[i]) return a[i] > b[i];
+  return false;
+}
+
+/**
+ * The part of an update's notes that is new to someone who has version `current`. The notes
+ * hold the latest versions' sections of CHANGELOG.md, each under "## <version> (date)".
+ */
+export function notesSince(source: string, current: string): string {
+  const sections = source.replace(/\r\n?/g, "\n").split(/^(?=## \d+\.\d+\.\d)/m);
+  const missed = sections.filter((section, i) => {
+    const version = section.match(/^## (\S+)/)?.[1];
+    // The first one is the update itself (perhaps the release of a test version).
+    return !version || i === 0 || isNewer(version, current);
+  });
+  // The dialog's title already names a single version.
+  return missed.length === 1 ? missed[0].replace(/^## .*\n?/, "") : missed.join("");
+}
 
 /**
  * Reads release notes (a small part of Markdown: headings, bullets, paragraphs) into plain

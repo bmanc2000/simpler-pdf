@@ -183,19 +183,22 @@ export class App {
       this.toolbar.refresh();
     };
     this.disposables.add(
-      updates.onPrepare((started) =>
+      updates.onPrepare((request) =>
         prepareForUpdate({
+          signal: request.signal,
+          started: (unsaved) => request.started(unsaved),
           freeze: () => freeze.freeze(),
           release,
-          started,
           settled: async () => {
             await updates.arrivals();
             await workspace.pendingWork.settled();
           },
           unfinished: () =>
             this.overlays.dialogOpen() ? "A dialog is open in one of Simpler PDF’s windows. Finish or close it, then try again." : workspace.pendingWork.draft(),
+          busy: () => workspace.pendingWork.busy(),
           hasUnsavedChanges: () => workspace.tabs.some((tab) => tab.viewer.modified),
-          confirmClose: () => this.confirmClose(workspace.tabs),
+          confirmClose: () => this.confirmClose(workspace.tabs, request.signal),
+          paths: () => workspace.tabs.flatMap((tab) => tab.path ?? []),
         }),
       ),
     );
@@ -206,16 +209,16 @@ export class App {
 
   /**
    * Before tabs (or the window) close: offers to save documents with unsaved changes.
-   * While that question is open, further close requests are turned down.
+   * While that question is open, further close requests are turned down. `signal` cancels it.
    */
-  private confirmClose(tabs: Tab[]): Promise<boolean> {
+  private confirmClose(tabs: Tab[], signal?: AbortSignal): Promise<boolean> {
     if (!tabs.some((tab) => tab.viewer.modified)) return Promise.resolve(true);
     if (this.closePrompt) return Promise.resolve(false);
-    this.closePrompt = this.askToSave(tabs).finally(() => (this.closePrompt = null));
+    this.closePrompt = this.askToSave(tabs, signal).finally(() => (this.closePrompt = null));
     return this.closePrompt;
   }
 
-  private async askToSave(tabs: Tab[]): Promise<boolean> {
+  private async askToSave(tabs: Tab[], signal?: AbortSignal): Promise<boolean> {
     const modified = tabs.filter((tab) => tab.viewer.modified);
     if (!modified.length) return true;
     const single = modified.length === 1;
@@ -228,6 +231,7 @@ export class App {
         { id: "save", label: "Save", primary: true },
       ],
       cancelId: "cancel",
+      signal,
     });
     if (choice === "cancel") return false;
     if (choice === "save") {

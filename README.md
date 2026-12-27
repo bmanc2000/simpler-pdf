@@ -66,6 +66,8 @@ the time.
   bar offers to make it so (at most once per launch; *Don't ask again* turns it
   off). *File → Make Default PDF Viewer…* does the same at any time. See
   [Make it your default PDF viewer](#make-it-your-default-pdf-viewer).
+- **Updates itself** when you say so: a button in the toolbar tells you about a
+  new version and what's new in it. See [Updating](#updating).
 
 ## Install
 
@@ -84,11 +86,9 @@ the file association and registration too.
 Silent install: `"Simpler PDF_<version>_x64-setup.exe" /S` (add `/NS` to skip
 the shortcuts).
 
-**Updating:** download the new version's installer and run it. It replaces the
-installed version in place (same folder, one entry under *Installed apps*),
-closing Simpler PDF first if it's running, and keeps your settings, AI keys
-and default-viewer choice. *Help → Check for Updates…* shows your version and
-opens the Releases page.
+A newer installer replaces the installed version in place (same folder, one
+entry under *Installed apps*), closing Simpler PDF first if it's running, and
+keeps your settings, AI keys and default-viewer choice.
 
 The builds aren't code-signed yet, so Windows SmartScreen will warn you the
 first time. Click **More info → Run anyway**. Simpler PDF uses the WebView2
@@ -104,6 +104,27 @@ sudo apt install ./simpler-pdf_<version>_amd64.deb   # apt pulls in WebKitGTK 4.
 simpler-pdf some-file.pdf                             # or launch "Simpler PDF" from the app grid
 sudo apt remove simpler-pdf                           # uninstall
 ```
+
+### Updating
+
+Simpler PDF looks for a new version shortly after it starts. If there is one, an
+**Update available** button appears in the toolbar (only its icon in narrow
+windows); nothing is downloaded yet. The button shows what's new since your
+version, and **Update and Restart** downloads and installs it:
+
+- Every window first offers to save unsaved changes; *Cancel* in any of them
+  calls the update off. So does an unfinished reply, an open dialog or a print
+  job on its way.
+- On Linux, the system asks for an administrator password, as for any package.
+- Afterwards Simpler PDF starts again and opens the files that were open, as tabs
+  in one window. Password-protected ones ask for their password again.
+
+*Help → Check for Updates…* checks at any time. To stop the check on startup,
+clear **Check for updates on startup** in its dialog.
+
+Versions up to 1.3.1 can't update themselves: install a newer one by hand once,
+from the [Releases page](https://github.com/bmanc2000/simpler-pdf/releases). The
+same goes for copies that weren't installed with the installer or the `.deb`.
 
 ### Make it your default PDF viewer
 
@@ -175,7 +196,26 @@ desktop entry template in `src-tauri/linux/simpler-pdf.desktop`.
 Pushing a tag such as `v0.2.0` (it must match `package.json`'s version) runs
 `.github/workflows/release.yml`, which builds the Windows installer and the
 `.deb` (on Ubuntu 22.04, so it installs on 22.04 and later) and publishes them
-on a GitHub Release. CI (`.github/workflows/ci.yml`) type-checks and runs the
+on a GitHub Release. The release stays a draft, invisible to users, until the
+installers are signed and `latest.json`, which installed copies check for
+updates, is on it; a failed run can simply be run again.
+
+A release needs:
+
+- **A section in [CHANGELOG.md](CHANGELOG.md)** for the version (`## 1.4.0 (date)`).
+  It becomes the release's notes and the update dialog's *What's new*, so keep it short.
+- **The updater's signing key.** `npx tauri signer generate` makes one. The public
+  key goes into `plugins.updater.pubkey` in `src-tauri/tauri.conf.json`; the private
+  key and its password only into the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
+  `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. Until then the workflow refuses to publish and
+  the app says it can't update itself.
+
+**Back up the private key and its password** outside the repository and GitHub (secrets
+can't be read back). Installed copies accept only updates signed with it: if it is lost,
+everyone has to install the next version by hand, and if it leaks, whoever has it can
+sign updates that those copies trust.
+
+CI (`.github/workflows/ci.yml`) type-checks and runs the
 TypeScript and Rust tests, clippy, a build and the end-to-end UI tests on
 Windows and Ubuntu for every push and pull request. Neither workflow uploads Actions artifacts.
 
@@ -216,14 +256,16 @@ permission-restricted) PDFs yet.
 
 ## Ask AI setup
 
-> **Your documents and the AI services.** Nothing is sent anywhere until you
-> ask a question. Then the open PDF (or its text) and your question are sent
+> **Your documents and the AI services.** Nothing about your documents is sent
+> anywhere until you ask a question. Then the open PDF (or its text) and your question are sent
 > to the service you picked: Anthropic, OpenAI or Google for the API-key options,
 > Anthropic through Claude Code, or your own server for a local model. That
 > service handles them under its own terms and privacy policy, not this
 > project's. Don't use a cloud service for documents you aren't allowed to
 > share with it; a local model keeps everything on your machine. Answers can be
 > wrong, so check them against the document (each answer cites its pages).
+> Separately, on startup Simpler PDF asks GitHub whether there is a new version;
+> [you can turn that off](#updating).
 
 Open the panel and click the gear for its settings. Any of these works, and you
 can use several at once:
@@ -313,6 +355,8 @@ src-tauri/           Rust backend (Tauri 2)
   src/menu.rs        the native menu (items run renderer commands)
   src/print.rs       printers and printing
   src/default_app.rs default PDF viewer status and change
+  src/updates.rs     in-app updates: check, download, verify, ask every window, install
+  src/reopen.rs      the files to open again after an update
   src/ai/            Ask AI: settings, keys in the OS credential store, one provider per AI service
   windows/hooks.nsh  NSIS installer hooks (Default apps registration)
   linux/             .deb desktop entry template
@@ -330,7 +374,7 @@ src/                 Renderer (runs in the Tauri web view or a plain browser)
 tests/unit           Vitest unit tests
 tests/e2e            WebdriverIO end-to-end tests (wdio.conf.mjs, specs/)
 tests/installer      upgrade checks for the Windows installer and the .deb (run in CI)
-scripts/             pdf.js asset copy, third-party notices, app icon
+scripts/             pdf.js asset copy, third-party notices, app icon, release notes and update manifest
 docs/                Plugin guide
 ```
 
@@ -339,12 +383,17 @@ docs/                Plugin guide
 The renderer has no direct file system or network access and runs behind a
 strict Content-Security-Policy. It reaches the backend only through the Tauri
 commands registered in `src-tauri/src/lib.rs` (open file dialog, windows and
-tabs, printing, default viewer, Ask AI, comments and saving), so it cannot read
+tabs, printing, default viewer, Ask AI, comments, saving and updates), so it cannot read
 arbitrary files. Save can only overwrite files the app opened, or a file the
 user picked in the *Save As* dialog. AI
 requests are made by the backend, so the renderer's CSP still allows no
 network access, and API keys never reach it. Links in documents open in the
 system browser.
+
+Updates come from this repository's GitHub releases over HTTPS, and are installed only
+if they were signed with the project's key for exactly the announced version. That key is
+used only in the last job of the release workflow, which runs no build or install scripts.
+Release notes are shown as plain text.
 
 Dependencies are checked in CI (the `security` job): `npm audit --audit-level=moderate`
 and `cargo deny check` (advisories, licenses and crate sources, configured in

@@ -5,6 +5,7 @@ mod files;
 mod launch;
 mod menu;
 mod print;
+mod reopen;
 mod saving;
 mod tls;
 mod updates;
@@ -13,7 +14,6 @@ mod windows;
 use files::{Staging, pdf_paths_from_args};
 use launch::LaunchQueue;
 use std::path::PathBuf;
-use tauri::Manager;
 use windows::Windows;
 
 pub fn run() {
@@ -22,6 +22,10 @@ pub fn run() {
         // process per file) hands its files to this instance. This can run on the main thread
         // in the middle of building a window, so it only queues them (see launch.rs).
         .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            // The restart after an update found the app running already: those files are old.
+            if argv.iter().any(|arg| arg == reopen::AFTER_UPDATE_ARG) {
+                return launch::forwarded(app, Vec::new());
+            }
             let paths = pdf_paths_from_args(argv.into_iter().skip(1), &PathBuf::from(cwd));
             launch::forwarded(app, paths);
         }))
@@ -33,17 +37,16 @@ pub fn run() {
         .manage(Windows::default())
         .manage(LaunchQueue::default())
         .manage(updates::Updates::default())
+        .manage(reopen::Reopen::default())
         .menu(menu::build)
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .setup(|app| {
             ai::setup(app.handle())?;
             let handle = app.handle().clone();
-            // This process's own files go first; launches forwarded while the window is
-            // being built queue up behind them.
             let cwd = std::env::current_dir().unwrap_or_default();
-            app.state::<LaunchQueue>().push(pdf_paths_from_args(std::env::args().skip(1), &cwd));
+            let own = pdf_paths_from_args(std::env::args().skip(1), &cwd);
             windows::create_window(&handle, None, None)?;
-            launch::start(&handle);
+            launch::start(&handle, own);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![

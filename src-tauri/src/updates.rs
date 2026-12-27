@@ -8,9 +8,11 @@
 //! changes. Any window can turn the update down, and then all of them carry on as before.
 //! The order is always download, verify, ask, install.
 
-use crate::windows;
+use crate::files::Staging;
+use crate::{launch, reopen, windows};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::path::PathBuf;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -24,6 +26,12 @@ const RELEASES_URL: &str = "https://github.com/bmanc2000/simpler-pdf/releases";
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);
 /// How long a window may take to start preparing before the update is called off.
 const PREPARE_TIMEOUT: Duration = Duration::from_secs(20);
+/// A window that is preparing is asked this often whether it's still there: it may have to
+/// wait for a person as long as that takes, but its renderer may also have crashed.
+const PING_EVERY: Duration = Duration::from_secs(10);
+/// This many unanswered pings in a row mean it has. (Counted rather than timed, so the
+/// computer going to sleep doesn't look like it.)
+const MAX_MISSED_PINGS: u32 = 6;
 
 /// A newer version, as shown to the user.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -101,7 +109,10 @@ pub struct InstallCanceled {
 pub enum PrepareReply {
     /// It got the request; the answer may take as long as the user does. `unsaved`: it will ask them something.
     Started { unsaved: bool },
-    Ready,
+    /// Answers "update-ping".
+    Alive,
+    /// `paths`: the files open in its tabs.
+    Ready { paths: Vec<PathBuf> },
     Declined { reason: Option<String> },
 }
 
@@ -116,8 +127,7 @@ struct State {
 pub struct Updates {
     state: Mutex<State>,
     cancel: Notify,
-    next_request: AtomicU64,
-    replies: Mutex<HashMap<u64, mpsc::UnboundedSender<PrepareReply>>>,
+    requests: Requests,
 }
 
 /// Whether the app is about to exit to install an update.
@@ -138,10 +148,12 @@ fn release_url(version: &str) -> String {
 
 /// Whether `pubkey` is a minisign public key as `tauri signer generate` writes it (base64
 /// of a comment line and a key line), rather than the placeholder in tauri.conf.json.
+/// As strict as the plugin, which takes no whitespace: with a key it can't read, the app
+/// would offer updates and then refuse every one. (scripts/latest-json.mjs checks the same.)
 fn is_public_key(pubkey: &str) -> bool {
     use base64::{Engine, engine::general_purpose::STANDARD};
-    let Some(text) = STANDARD.decode(pubkey.trim()).ok().and_then(|bytes| String::from_utf8(bytes).ok()) else { return false };
-    let key = text.lines().nth(1).and_then(|line| STANDARD.decode(line.trim()).ok());
+    let Some(text) = STANDARD.decode(pubkey).ok().and_then(|bytes| String::from_utf8(bytes).ok()) else { return false };
+    let key = text.lines().nth(1).and_then(|line| STANDARD.decode(line).ok());
     key.is_some_and(|key| key.len() == 42 && key.starts_with(b"Ed"))
 }
 
@@ -201,6 +213,9 @@ async fn find_update(app: &AppHandle) -> Result<Option<Update>, Error> {
         // The default hook hides every window before starting the installer; if that then
         // failed, the app would be left running with nothing to see.
         .on_before_exit(|| {});
+    // Goes after the app's original arguments, which the installer starts the new version with.
+    #[cfg(windows)]
+    let builder = builder.installer_arg(reopen::AFTER_UPDATE_ARG);
     #[cfg(debug_assertions)]
     if let Some(test) = test_override::get() {
         return builder.endpoints(vec![test.endpoint.parse()?])?.pubkey(test.pubkey).configure_client(client_timeouts).build()?.check().await;
@@ -233,67 +248,146 @@ fn explain(error: &Error) -> String {
     }
 }
 
-/// Waits for one window's answer: Ok when it's ready (or has closed), else why it isn't.
+/// Waits for one window's answer: the files open in it when it's ready (none if it has
+/// closed), else why it isn't.
 async fn await_ready(
     replies: &mut mpsc::UnboundedReceiver<PrepareReply>,
     closed: impl Future<Output = ()>,
     timeout: Duration,
+    ping_every: Duration,
     mut on_unsaved: impl FnMut(),
-) -> Result<(), InstallCanceled> {
+    mut ping: impl FnMut(),
+) -> Result<Vec<PathBuf>, InstallCanceled> {
+    let not_responding = || Err(InstallCanceled { reason: Some("A window of Simpler PDF isn’t responding.".into()) });
     tokio::pin!(closed);
-    let deadline = tokio::time::sleep(timeout);
-    tokio::pin!(deadline);
+    // Until it has started: for the answer. Then: for the next ping.
+    let timer = tokio::time::sleep(timeout);
+    tokio::pin!(timer);
     let mut started = false;
+    let mut missed_pings = 0;
     loop {
         tokio::select! {
-            reply = replies.recv() => match reply {
-                Some(PrepareReply::Started { unsaved }) => {
-                    started = true;
-                    if unsaved {
-                        on_unsaved();
+            biased;
+            reply = replies.recv() => {
+                missed_pings = 0;
+                match reply {
+                    Some(PrepareReply::Started { unsaved }) => {
+                        if !started {
+                            started = true;
+                            timer.as_mut().reset(tokio::time::Instant::now() + ping_every);
+                        }
+                        if unsaved {
+                            on_unsaved();
+                        }
                     }
+                    Some(PrepareReply::Alive) => {}
+                    Some(PrepareReply::Ready { paths }) => return Ok(paths),
+                    Some(PrepareReply::Declined { reason }) => return Err(InstallCanceled { reason }),
+                    None => return Err(InstallCanceled { reason: None }),
                 }
-                Some(PrepareReply::Ready) => return Ok(()),
-                Some(PrepareReply::Declined { reason }) => return Err(InstallCanceled { reason }),
-                None => return Err(InstallCanceled { reason: None }),
             },
-            _ = &mut closed => return Ok(()),
-            _ = &mut deadline, if !started => {
-                return Err(InstallCanceled { reason: Some("A window of Simpler PDF isn’t responding.".into()) });
+            _ = &mut closed => return Ok(Vec::new()),
+            _ = &mut timer => {
+                if !started || missed_pings == MAX_MISSED_PINGS {
+                    return not_responding();
+                }
+                missed_pings += 1;
+                ping();
+                timer.as_mut().reset(tokio::time::Instant::now() + ping_every);
             }
         }
     }
 }
 
-async fn prepare_window(app: &AppHandle, label: &str) -> Result<(), InstallCanceled> {
-    let updates = app.state::<Updates>();
-    let request_id = updates.next_request.fetch_add(1, Ordering::Relaxed) + 1;
-    let (tx, mut rx) = mpsc::unbounded_channel();
-    updates.replies.lock().unwrap().insert(request_id, tx);
-    // Held until the window's renderer is ready, after any tab it was created for.
-    windows::deliver(app, label, move |app, label| windows::emit_to(app, label, "update-prepare", request_id));
-    let answer = await_ready(&mut rx, windows::closed(app, label), PREPARE_TIMEOUT, || windows::reveal(app, label)).await;
-    updates.replies.lock().unwrap().remove(&request_id);
+/// Requests that still wait for a window's answer.
+#[derive(Default)]
+struct Requests {
+    next: AtomicU64,
+    waiting: Mutex<HashMap<u64, mpsc::UnboundedSender<PrepareReply>>>,
+}
+
+impl Requests {
+    fn open(&self) -> (u64, mpsc::UnboundedReceiver<PrepareReply>) {
+        let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
+        let (tx, rx) = mpsc::unbounded_channel();
+        self.waiting.lock().unwrap().insert(id, tx);
+        (id, rx)
+    }
+
+    fn close(&self, id: u64) {
+        self.waiting.lock().unwrap().remove(&id);
+    }
+
+    fn is_open(&self, id: u64) -> bool {
+        self.waiting.lock().unwrap().contains_key(&id)
+    }
+
+    /// Whether anyone still waited for it.
+    fn answer(&self, id: u64, reply: PrepareReply) -> bool {
+        self.waiting.lock().unwrap().get(&id).is_some_and(|tx| tx.send(reply).is_ok())
+    }
+}
+
+async fn prepare_window(app: &AppHandle, label: &str) -> Result<Vec<PathBuf>, InstallCanceled> {
+    let requests = &app.state::<Updates>().requests;
+    let (id, mut replies) = requests.open();
+    // Held until the window's renderer is ready, after any tab it was created for. By then
+    // the update may have been called off: a window that prepared for it would stay frozen.
+    windows::deliver(app, label, move |app, label| {
+        if app.state::<Updates>().requests.is_open(id) {
+            windows::emit_to(app, label, "update-prepare", id);
+        }
+    });
+    let answer = await_ready(
+        &mut replies,
+        windows::closed(app, label),
+        PREPARE_TIMEOUT,
+        PING_EVERY,
+        || windows::reveal(app, label),
+        || windows::emit_to(app, label, "update-ping", id),
+    )
+    .await;
+    requests.close(id);
     answer
 }
 
 /// Asks every window in turn to prepare, until all open ones have, then blocks new ones.
-/// A prepared window takes no input, so nothing can change in it afterwards.
-async fn prepare_windows(app: &AppHandle) -> Result<(), InstallCanceled> {
-    let mut prepared = HashSet::new();
+/// A prepared window takes no input, so nothing can change in it afterwards. Returns the
+/// files open in them.
+async fn prepare_windows(app: &AppHandle) -> Result<Vec<PathBuf>, InstallCanceled> {
+    // Files opened from now on wait, rather than end up in a window that has answered.
+    if tokio::time::timeout(PREPARE_TIMEOUT, launch::hold(app)).await.is_err() {
+        return Err(InstallCanceled { reason: Some("Simpler PDF is still opening a file. Try again when it’s done.".into()) });
+    }
+    let mut prepared: Vec<(String, Vec<PathBuf>)> = Vec::new();
+    let is_prepared = |prepared: &[(String, _)], label: &String| prepared.iter().any(|(done, _)| done == label);
     loop {
-        let next = windows::open_labels(app).into_iter().find(|label| !prepared.contains(label));
+        let next = windows::open_labels(app).into_iter().find(|label| !is_prepared(&prepared, label));
         if let Some(label) = next {
-            prepare_window(app, &label).await?;
-            prepared.insert(label);
+            let paths = prepare_window(app, &label).await?;
+            prepared.push((label, paths));
             continue;
         }
         set_progress(app, Progress::Installing);
         // One that opened just before that is asked too.
-        if windows::open_labels(app).iter().all(|label| prepared.contains(label)) {
-            return Ok(());
+        let open = windows::open_labels(app);
+        if open.iter().all(|label| is_prepared(&prepared, label)) {
+            // The next start reads these files: only ones the user opened here, whatever a window says.
+            let staging = app.state::<Staging>();
+            let paths = prepared.into_iter().filter(|(label, _)| open.contains(label)).flat_map(|(_, paths)| paths);
+            return Ok(paths.filter(|path| staging.knows(path)).collect());
         }
         set_progress(app, Progress::Preparing);
+    }
+}
+
+/// Another launch's files wait for the outcome of an update (see launch.rs).
+pub fn file_arrived(app: &AppHandle) {
+    reopen::file_arrived(app);
+    // The window says why nothing opens. Not over the administrator password prompt, though.
+    if app.state::<Updates>().state.lock().unwrap().progress == Progress::Preparing {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { windows::reveal(&app, &windows::target_window(&app)) });
     }
 }
 
@@ -310,16 +404,20 @@ fn install(update: &Update, bytes: &[u8]) -> Result<(), String> {
 /// and then runs sudo in the terminal the app was started from, if any, where it would wait
 /// unseen while every window is blocked. It also uses dpkg, which leaves the package half
 /// installed when a new version needs another library; apt gets it, or changes nothing.
+///
+/// Accepted: another program of the same user could replace the verified file before apt
+/// reads it, and so get its own package installed with the password the user gives here.
+/// Such a program can already change what the user runs and imitate the prompt.
 #[cfg(target_os = "linux")]
 fn install(_update: &Update, bytes: &[u8]) -> Result<(), String> {
     use std::process::{Command, Stdio};
     let failed = |error: std::io::Error| format!("The installer couldn’t be started: {error}");
-    // Only this user can enter it.
-    let dir = tempfile::Builder::new().prefix("simpler-pdf-update-").tempdir().map_err(failed)?;
+    let dir = private_folder().map_err(failed)?;
     let package = dir.path().join("simpler-pdf.deb");
     std::fs::write(&package, bytes).map_err(failed)?;
     let output = Command::new("pkexec")
-        .args(["apt-get", "install", "--yes", "-o", "DPkg::Lock::Timeout=60"])
+        // The full path: what runs with administrator rights doesn't depend on PATH.
+        .args(["/usr/bin/apt-get", "install", "--yes", "-o", "DPkg::Lock::Timeout=60"])
         .arg(&package)
         .stdin(Stdio::null())
         .output();
@@ -334,6 +432,14 @@ fn install(_update: &Update, bytes: &[u8]) -> Result<(), String> {
         }
         Err(error) => Err(failed(error)),
     }
+}
+
+/// A folder in the temp folder, removed when dropped. Only this user (and root) can enter
+/// it, whatever the umask: the temp folder is shared with every user.
+#[cfg(target_os = "linux")]
+fn private_folder() -> std::io::Result<tempfile::TempDir> {
+    use std::os::unix::fs::PermissionsExt;
+    tempfile::Builder::new().prefix("simpler-pdf-update-").permissions(std::fs::Permissions::from_mode(0o700)).tempdir()
 }
 
 /// pkexec exits with 126 when the user dismissed the password dialog and 127 when they
@@ -368,17 +474,35 @@ async fn run_install(app: &AppHandle, label: &str, update: Update) -> Result<Ins
     };
 
     set_progress(app, Progress::Preparing);
-    if let Err(canceled) = prepare_windows(app).await {
-        return Ok(canceled);
-    }
+    let open = match prepare_windows(app).await {
+        Ok(open) => open,
+        Err(canceled) => return Ok(canceled),
+    };
+    // Before the installer: on Windows its start is the last thing this process does.
+    reopen::record(app, open);
 
     #[cfg(debug_assertions)]
     if test_override::get().is_some() {
         return Err("The installer couldn’t be started: this is a test.".into());
     }
     tauri::async_runtime::spawn_blocking(move || install(&update, &bytes)).await.map_err(|error| error.to_string())??;
-    // Linux: the new version is in place. Restarting closes the windows without asking them again.
-    app.restart()
+    restart(app).await
+}
+
+/// Linux: the new version is in place. Restarting closes the windows without asking them
+/// again. Like AppHandle::restart, but the new process gets AFTER_UPDATE_ARG instead of
+/// the files this one was started with.
+async fn restart(app: &AppHandle) -> ! {
+    let mut env = app.env();
+    env.args_os.truncate(1);
+    env.args_os.push(reopen::AFTER_UPDATE_ARG.into());
+    let handle = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        handle.cleanup_before_exit();
+        tauri::process::restart(&env)
+    });
+    // The process ends meanwhile.
+    std::future::pending().await
 }
 
 // ---- commands ----
@@ -428,9 +552,11 @@ pub async fn update_install(app: AppHandle, window: WebviewWindow, version: Stri
     };
     set_progress(&app, Progress::Downloading { downloaded: 0, total: None });
     let outcome = run_install(&app, window.label(), update).await;
+    reopen::discard(&app);
     set_progress(&app, Progress::Idle);
     // The windows take input again.
     let _ = app.emit("update-release", ());
+    launch::release(&app);
     outcome
 }
 
@@ -442,11 +568,10 @@ pub fn update_cancel(updates: tauri::State<'_, Updates>) {
     }
 }
 
+/// Returns whether the update still waits for this window; if not, it carries on as before.
 #[tauri::command]
-pub fn update_prepare_reply(updates: tauri::State<'_, Updates>, request_id: u64, reply: PrepareReply) {
-    if let Some(tx) = updates.replies.lock().unwrap().get(&request_id) {
-        let _ = tx.send(reply);
-    }
+pub fn update_prepare_reply(updates: tauri::State<'_, Updates>, request_id: u64, reply: PrepareReply) -> bool {
+    updates.requests.answer(request_id, reply)
 }
 
 #[cfg(test)]
@@ -482,6 +607,11 @@ mod tests {
         let file = |key: &[u8]| STANDARD.encode(format!("untrusted comment: minisign public key: 07\n{}\n", STANDARD.encode(key)));
         assert!(is_public_key(&file(&key)));
         assert!(!is_public_key(&file(&key[..20])));
+        // The plugin refuses these.
+        assert!(!is_public_key(&format!("{} ", file(&key))));
+        assert!(!is_public_key(&format!("{}\n", file(&key))));
+        assert!(!is_public_key(&format!("{}\n{}", &file(&key)[..40], &file(&key)[40..])));
+        assert!(!is_public_key(&STANDARD.encode(format!("untrusted comment: x\n{} \n", STANDARD.encode(&key)))));
         assert!(!is_public_key("REPLACE_WITH_UPDATER_PUBLIC_KEY"));
         assert!(!is_public_key(""));
     }
@@ -517,17 +647,26 @@ mod tests {
     }
 
     const SOON: Duration = Duration::from_millis(20);
+    const LATER: Duration = Duration::from_secs(60);
+
+    fn canceled<T>(reason: Option<&str>) -> Result<T, InstallCanceled> {
+        Err(InstallCanceled { reason: reason.map(Into::into) })
+    }
 
     #[tokio::test]
     async fn a_window_has_all_the_time_it_needs_once_it_started() {
         let (tx, mut rx) = mpsc::unbounded_channel();
         tx.send(PrepareReply::Started { unsaved: true }).unwrap();
+        let pings = tx.clone();
         tokio::spawn(async move {
-            tokio::time::sleep(SOON * 5).await;
-            tx.send(PrepareReply::Ready).unwrap();
+            tokio::time::sleep(SOON * 12).await;
+            tx.send(PrepareReply::Ready { paths: vec!["a.pdf".into()] }).unwrap();
         });
         let mut raised = 0;
-        assert_eq!(await_ready(&mut rx, std::future::pending(), SOON, || raised += 1).await, Ok(()));
+        // Far more pings than it may miss, all answered.
+        let ping = || pings.send(PrepareReply::Alive).unwrap();
+        let answer = await_ready(&mut rx, std::future::pending(), SOON, SOON, || raised += 1, ping).await;
+        assert_eq!(answer, Ok(vec!["a.pdf".into()]));
         assert_eq!(raised, 1, "the window that asks something comes to the front");
     }
 
@@ -536,17 +675,49 @@ mod tests {
         let (tx, mut rx) = mpsc::unbounded_channel();
         tx.send(PrepareReply::Started { unsaved: true }).unwrap();
         tx.send(PrepareReply::Declined { reason: None }).unwrap();
-        assert_eq!(await_ready(&mut rx, std::future::pending(), SOON, || {}).await, Err(InstallCanceled { reason: None }));
+        assert_eq!(await_ready(&mut rx, std::future::pending(), SOON, LATER, || {}, || {}).await, canceled(None));
 
         let (_tx, mut rx) = mpsc::unbounded_channel();
-        let canceled = await_ready(&mut rx, std::future::pending(), SOON, || {}).await.unwrap_err();
-        assert!(canceled.reason.unwrap().contains("isn’t responding"));
+        let answer = await_ready(&mut rx, std::future::pending(), SOON, LATER, || {}, || {}).await;
+        assert_eq!(answer, canceled(Some("A window of Simpler PDF isn’t responding.")));
+    }
+
+    #[tokio::test]
+    async fn a_window_that_crashes_while_it_asks_does_not_hold_up_the_update_forever() {
+        let (tx, mut rx) = mpsc::unbounded_channel();
+        tx.send(PrepareReply::Started { unsaved: true }).unwrap();
+        let mut pings = 0;
+        let answer = await_ready(&mut rx, std::future::pending(), LATER, Duration::from_millis(5), || {}, || pings += 1).await;
+        assert_eq!(answer, canceled(Some("A window of Simpler PDF isn’t responding.")));
+        assert_eq!(pings, MAX_MISSED_PINGS);
     }
 
     #[tokio::test]
     async fn a_window_that_closed_does_not_hold_up_the_others() {
         let (_tx, mut rx) = mpsc::unbounded_channel();
-        assert_eq!(await_ready(&mut rx, std::future::ready(()), Duration::from_secs(60), || {}).await, Ok(()));
+        assert_eq!(await_ready(&mut rx, std::future::ready(()), LATER, LATER, || {}, || {}).await, Ok(vec![]));
+    }
+
+    #[test]
+    fn a_window_learns_that_its_request_is_dead() {
+        let requests = Requests::default();
+        let (first, mut replies) = requests.open();
+        assert!(requests.answer(first, PrepareReply::Started { unsaved: false }));
+        assert!(matches!(replies.try_recv(), Ok(PrepareReply::Started { .. })));
+        requests.close(first);
+        let (second, _replies) = requests.open();
+        // Neither a request still queued for a window nor a late answer to one counts.
+        assert!(!requests.is_open(first));
+        assert!(!requests.answer(first, PrepareReply::Ready { paths: vec![] }));
+        assert!(requests.is_open(second));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn nobody_else_can_reach_the_downloaded_package() {
+        use std::os::unix::fs::PermissionsExt;
+        let folder = private_folder().unwrap();
+        assert_eq!(folder.path().metadata().unwrap().permissions().mode() & 0o777, 0o700);
     }
 
     #[test]
@@ -557,6 +728,9 @@ mod tests {
         let result = CheckResult::Current { current_version: "1.0.0".into() };
         assert_eq!(serde_json::to_value(result).unwrap(), serde_json::json!({"status": "current", "currentVersion": "1.0.0"}));
         assert!(matches!(serde_json::from_str(r#"{"type":"started","unsaved":true}"#).unwrap(), PrepareReply::Started { unsaved: true }));
+        assert!(matches!(serde_json::from_str(r#"{"type":"alive"}"#).unwrap(), PrepareReply::Alive));
+        let ready = serde_json::from_str(r#"{"type":"ready","paths":["a.pdf"]}"#).unwrap();
+        assert!(matches!(ready, PrepareReply::Ready { paths } if paths == [Path::new("a.pdf")]));
         assert!(matches!(serde_json::from_str(r#"{"type":"declined"}"#).unwrap(), PrepareReply::Declined { reason: None }));
     }
 }

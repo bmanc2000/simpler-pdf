@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
+import { copyFile, writeFile } from "node:fs/promises";
+import path from "node:path";
 import { $, browser } from "@wdio/globals";
-import { command, count, fixture, launch, screenshot, text, waitFor, waitForRender } from "../helpers/index.mjs";
+import { command, count, fixture, launch, openFromSecondInstance, screenshot, tabLabels, text, waitFor, waitForRender, waitForTabs } from "../helpers/index.mjs";
 import { releaseUpdate, updateChecks } from "../helpers/mock-update-server.mjs";
 
 const PILL = '[data-toolbar-item="update"]';
 const DIALOG = ".update-dialog";
 const release = { version: "99.0.0", notes: "- Faster **printing**.\n- <img src=x onerror=\"document.title='hacked'\">" };
+
+/** What to open again after an update (see src-tauri/src/reopen.rs). */
+const record = () => path.join(process.env.SIMPLER_PDF_DATA_DIR, "reopen-after-update.json");
 
 const waitForPill = () => waitFor((s) => !!document.querySelector(s), [PILL], "the update button");
 const waitForDialog = (pattern) => waitFor((s, p) => new RegExp(p).test(document.querySelector(s)?.textContent ?? ""), [DIALOG, pattern], `the dialog to say ${pattern}`);
@@ -19,6 +25,15 @@ async function otherWindow(current) {
   const handle = (await browser.getWindowHandles()).find((h) => h !== current);
   await browser.switchToWindow(handle);
   return handle;
+}
+
+async function allTabs(windows) {
+  const labels = [];
+  for (const handle of windows) {
+    await browser.switchToWindow(handle);
+    labels.push(...(await tabLabels()));
+  }
+  return labels;
 }
 
 describe("updates", () => {
@@ -97,6 +112,14 @@ describe("updates", () => {
     await $('[data-choice="cancel"]').waitForExist();
     assert.equal(await isFrozen(), true);
     await screenshot("32-update-asks-to-save");
+
+    // A file opened now has to wait for the outcome, but isn't lost.
+    const late = path.join(process.env.SIMPLER_PDF_DATA_DIR, "opened-meanwhile.pdf");
+    await copyFile(fixture("sample.pdf"), late);
+    openFromSecondInstance([late]);
+    await browser.pause(1000);
+    assert.equal((await allTabs([main, second])).length, 2);
+    await browser.switchToWindow(second);
     await $('[data-choice="cancel"]').click();
     await waitFor(() => !document.querySelector("#app").inert, [], "the second window to be usable again");
     assert.equal(await isModified(), true);
@@ -106,7 +129,10 @@ describe("updates", () => {
     assert.equal(await isFrozen(), false);
     assert.equal(await isModified(), true, "what wasn't saved is still there");
 
+    await browser.waitUntil(async () => (await allTabs([main, second])).includes("opened-meanwhile.pdf"), { timeoutMsg: "the file opened meanwhile" });
+
     // For the next test's launch.
+    await browser.switchToWindow(main);
     await setModified(false);
     await browser.switchToWindow(second);
     await setModified(false);
@@ -122,9 +148,20 @@ describe("updates", () => {
     await waitForDialog("installer couldn’t be started");
     assert.equal(await isFrozen(), false);
     assert.equal(await count(`${DIALOG} [data-action="releases"]`), 1);
+    assert.equal(existsSync(record()), false, "nothing to reopen at the next start");
     await $(`${DIALOG} [data-action="close"]`).click();
     await command("view.toggleSidebar");
     await waitFor(() => document.querySelector("#sidebar").getBoundingClientRect().width > 100, [], "the sidebar to open");
+  });
+
+  it("opens what was open before the update, once, and what the user asks for as well", async () => {
+    const paths = [fixture("second.pdf"), fixture("no-longer-there.pdf")];
+    await writeFile(record(), JSON.stringify({ created: Math.floor(Date.now() / 1000), paths }));
+    await launch(fixture("sample.pdf"));
+    await waitForTabs(2);
+    assert.deepEqual(await tabLabels(), ["second.pdf", "sample.pdf"]);
+    assert.equal(await count(".toast"), 0, "a missing file isn't mentioned");
+    assert.equal(existsSync(record()), false);
   });
 
   it("refuses an installer that was signed for another version", async () => {

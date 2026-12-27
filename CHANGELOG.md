@@ -6,7 +6,7 @@ dialog, so keep it to a few short, plain bullets.
 
 ## Unreleased
 
-- Simpler PDF can update itself: when there is a new version, an **Update available** button appears in the toolbar. It shows what's new and installs the update when you say so.
+- Simpler PDF can update itself: when there is a new version, an **Update available** button appears in the toolbar. It shows what's new, installs the update when you say so, and opens your documents again.
 - You can turn off the check for updates on startup in the same dialog (*Help → Check for Updates…*).
 
 ## 1.3.1 (2026-12-07)

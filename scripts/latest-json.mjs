@@ -7,7 +7,7 @@ import { createHash, createPublicKey, verify } from "node:crypto";
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { changelogSection, readChangelog } from "./changelog.mjs";
+import { changelogSince, readChangelog } from "./changelog.mjs";
 
 /** Installers by the key the app looks itself up with: <os>-<arch>-<bundle type>. */
 const PLATFORMS = {
@@ -15,13 +15,27 @@ const PLATFORMS = {
   "linux-x86_64-deb": /_amd64\.deb$/,
 };
 
-const decode = (text) => Buffer.from(text, "base64");
+/** Strict, unlike Buffer.from: the app doesn't accept whitespace or anything else that isn't base64. */
+function decode(text) {
+  const bytes = Buffer.from(text, "base64");
+  if (!text || bytes.toString("base64") !== text) throw new Error("not valid base64");
+  return bytes;
+}
+const lines = (bytes) => bytes.toString("utf8").split(/\r?\n/);
 
-/** Reads a public key as `tauri signer generate` writes it (a base64-encoded minisign key file). */
+/**
+ * Reads a public key as `tauri signer generate` writes it (a base64-encoded minisign key file).
+ * As strict as the app: with a stray space in it, every installed copy would refuse all updates.
+ */
 export function parsePublicKey(pubkey) {
-  const key = decode(decode(pubkey.trim()).toString("utf8").split("\n")[1] ?? "");
-  if (key.length !== 42 || key.subarray(0, 2).toString() !== "Ed") {
-    throw new Error("plugins.updater.pubkey in src-tauri/tauri.conf.json isn't a public key (is it still the placeholder?)");
+  let key;
+  try {
+    key = decode(lines(decode(pubkey))[1] ?? "");
+  } catch {
+    // Reported below.
+  }
+  if (key?.length !== 42 || key.subarray(0, 2).toString() !== "Ed") {
+    throw new Error("plugins.updater.pubkey in src-tauri/tauri.conf.json isn't a public key (is it still the placeholder, or is there a space or line break in it?)");
   }
   // The DER header of an Ed25519 public key.
   const der = Buffer.concat([Buffer.from("302a300506032b6570032100", "hex"), key.subarray(10)]);
@@ -34,7 +48,7 @@ export function parsePublicKey(pubkey) {
  * every installed copy refuses the update.
  */
 export function verifySignature(bytes, signature, publicKey, version) {
-  const [, main, trusted, global] = decode(signature.trim()).toString("utf8").split("\n");
+  const [, main, trusted, global] = lines(decode(signature.trim()));
   const raw = decode(main ?? "");
   const comment = (trusted ?? "").replace(/^trusted comment: /, "");
   if (raw.length !== 74 || raw.subarray(0, 2).toString() !== "ED") throw new Error("not a minisign signature");
@@ -81,7 +95,7 @@ function main([command, dir]) {
       bytes: readFileSync(path.join(dir, name)),
       signature: names.includes(`${name}.sig`) ? readFileSync(path.join(dir, `${name}.sig`), "utf8") : undefined,
     }));
-  const manifest = latestJson({ version, notes: changelogSection(readChangelog(), version), date: new Date(), files, downloads: `${homepage}/releases/download`, pubkey });
+  const manifest = latestJson({ version, notes: changelogSince(readChangelog(), version), date: new Date(), files, downloads: `${homepage}/releases/download`, pubkey });
   writeFileSync(path.join(dir, "latest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
   console.log(`latest.json for ${version}: ${Object.keys(manifest.platforms).join(", ")}`);
 }

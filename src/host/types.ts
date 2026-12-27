@@ -174,8 +174,22 @@ export type UpdateCheck =
   /** This copy can't update itself; `reason` says why. */
   | { status: "unavailable"; currentVersion: string; reason: string };
 
-/** Whether a window is ready for the app to exit; `reason` (for the user) is null when they canceled. */
-export type PrepareAnswer = { ready: true } | { ready: false; reason: string | null };
+/**
+ * Whether a window is ready for the app to exit. `paths`: the files open in it, to open again
+ * after the restart; `reason` (for the user) is null when they canceled.
+ */
+export type PrepareAnswer = { ready: true; paths: string[] } | { ready: false; reason: string | null };
+
+/** A request to get a window ready for an update. */
+export interface PrepareRequest {
+  /** Aborted when the update was called off: stop, and close any question that is still open. */
+  readonly signal: AbortSignal;
+  /**
+   * Call at once, and again with true before asking the user something. Resolves to whether
+   * the update still waits for this window (it may have been called off while the window was busy).
+   */
+  started(unsaved: boolean): Promise<boolean>;
+}
 
 export interface UpdateBridge {
   /** What is known so far, for a window that opens later. */
@@ -196,10 +210,10 @@ export interface UpdateBridge {
   onProgress(callback: (progress: UpdateProgress) => void): Disposable;
   /**
    * Asked before the app exits to install an update. The window saves what it must and stays
-   * frozen once it answered "ready". Call `started` at once, and again with true before asking the user something.
+   * frozen once it answered "ready", until onRelease. Resolve to null once the request is dead.
    */
-  onPrepare(handler: (started: (unsaved: boolean) => void) => Promise<PrepareAnswer>): Disposable;
-  /** The update was called off or failed: carry on as before. */
+  onPrepare(handler: (request: PrepareRequest) => Promise<PrepareAnswer | null>): Disposable;
+  /** The update was called off or failed (also when this window only finds out later): carry on as before. */
   onRelease(callback: () => void): Disposable;
   /** Resolves once files and tabs on their way into this window have been handed to its callbacks. */
   arrivals(): Promise<void>;

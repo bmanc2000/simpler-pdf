@@ -1,4 +1,5 @@
 import type { UpdateBridge, UpdateInfo, UpdateProgress } from "../../host";
+import { notesSince } from "./notes";
 
 export const RELEASES_URL = "https://github.com/bmanc2000/simpler-pdf/releases";
 
@@ -70,7 +71,7 @@ export function dialogView(state: DialogState, progress: UpdateProgress): Dialog
       return {
         title: `Simpler PDF ${update.version} is available`,
         versions,
-        notes: update.notes,
+        notes: update.notes && notesSince(update.notes, update.currentVersion),
         notice,
         error,
         actions: [close("Later"), ...(error ? [releases()] : []), { id: "install", label: error ? "Try Again" : "Update and Restart", primary: true }],

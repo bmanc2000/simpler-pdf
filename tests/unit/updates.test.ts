@@ -1,10 +1,16 @@
-import { describe, expect, it, vi } from "vitest";
+import { invoke } from "@tauri-apps/api/core";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CommandRegistry } from "../../src/core/commands";
+import { DisposableStore } from "../../src/core/disposable";
 import { PendingWork } from "../../src/core/pending-work";
 import { prepareForUpdate, type PrepareSteps } from "../../src/core/prepare-update";
-import type { UpdateBridge, UpdateInfo, UpdateProgress } from "../../src/host/types";
+import { createTauriUpdateBridge } from "../../src/host/tauri-updates";
+import type { PrepareAnswer, PrepareRequest, UpdateBridge, UpdateInfo, UpdateProgress } from "../../src/host/types";
+import { updatesPlugin } from "../../src/plugins/updates";
 import { dialogView, UpdateController } from "../../src/plugins/updates/model";
-import { parseNotes } from "../../src/plugins/updates/notes";
+import { notesSince, parseNotes } from "../../src/plugins/updates/notes";
+
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn() }));
 
 const update: UpdateInfo = { currentVersion: "1.3.1", version: "1.4.0", notes: "- Faster.", releaseUrl: "https://example.com/v1.4.0" };
 const idle: UpdateProgress = { phase: "idle" };
@@ -56,6 +62,30 @@ describe("update indicator", () => {
     await controller.checkAtStartup();
     expect(changed).not.toHaveBeenCalled();
     expect(controller.dialog).toBeNull();
+  });
+});
+
+describe("update button", () => {
+  it("names the version it is about, also when a newer one is found later", () => {
+    vi.stubGlobal("document", { body: {} });
+    vi.stubGlobal("localStorage", { getItem: () => "0" });
+    let found!: (update: UpdateInfo | null) => void;
+    const { bridge } = setup({ onFound: (callback) => ((found = callback), { dispose() {} }) });
+    const button = { title: "", label: "", setAttribute: (_: string, value: string) => void (button.label = value) };
+    const removed = vi.fn();
+    const toolbar = { createButton: vi.fn(({ title }) => Object.assign(button, { title, label: title })), add: vi.fn(() => ({ dispose: removed })) };
+    const subscriptions = new DisposableStore();
+    updatesPlugin.activate({ host: { updates: bridge }, commands: new CommandRegistry(), toolbar, overlays: {}, subscriptions } as never);
+
+    found(update);
+    expect(button).toMatchObject({ title: expect.stringContaining("1.4.0"), label: expect.stringContaining("1.4.0") });
+    found({ ...update, version: "1.5.0" });
+    expect(button).toMatchObject({ title: expect.stringContaining("1.5.0"), label: expect.stringContaining("1.5.0") });
+    expect(toolbar.add).toHaveBeenCalledOnce();
+    found(null);
+    expect(removed).toHaveBeenCalledOnce();
+    subscriptions.dispose();
+    vi.unstubAllGlobals();
   });
 });
 
@@ -160,6 +190,19 @@ describe("release notes", () => {
     ]);
   });
 
+  it("shows every version since the user's", () => {
+    const notes = "## 1.5.0 (2027-02-01)\n\n- Five.\n\n## 1.4.0 (2027-01-01)\r\n\r\n- Four.\n\n## 1.10.0\n\n- Ten.\n\n## 1.3.1\n\n- Old.";
+    expect(notesSince(notes, "1.3.1")).toBe("## 1.5.0 (2027-02-01)\n\n- Five.\n\n## 1.4.0 (2027-01-01)\n\n- Four.\n\n## 1.10.0\n\n- Ten.\n\n");
+    // Only one: the title names it.
+    expect(notesSince("## 1.4.0 (2027-01-01)\n\n- Four.\n\n## 1.3.1\n\n- Old.", "1.3.1").trim()).toBe("- Four.");
+    expect(notesSince("## 1.4.0\n\n- Four.", "1.4.0-beta.1").trim()).toBe("- Four.");
+    expect(notesSince("- No sections.\n\n### Part\n", "1.3.1")).toBe("- No sections.\n\n### Part\n");
+    const { controller, view } = setup();
+    controller.onFound({ ...update, notes: "## 1.4.0\n\n- Four.\n\n## 1.3.1\n\n- Old." });
+    controller.show();
+    expect(parseNotes(view()!.notes!)).toEqual([{ type: "item", text: "Four." }]);
+  });
+
   it("keeps HTML as text and limits the length", () => {
     expect(parseNotes("- <img src=x onerror=alert(1)>")).toEqual([{ type: "item", text: "<img src=x onerror=alert(1)>" }]);
     expect(parseNotes("- a\n".repeat(500))).toHaveLength(40);
@@ -175,11 +218,14 @@ describe("preparing a window for an update", () => {
     const all: PrepareSteps = {
       freeze: log("freeze"),
       release: log("release"),
-      started: (unsaved) => void calls.push(`started:${unsaved}`),
+      signal: new AbortController().signal,
+      started: async (unsaved) => (calls.push(`started:${unsaved}`), true),
       settled: async () => {},
+      busy: () => null,
       unfinished: () => null,
       hasUnsavedChanges: () => false,
       confirmClose: async () => (calls.push("confirm"), true),
+      paths: () => ["/a.pdf"],
       ...patch,
     };
     return { calls, all };
@@ -187,7 +233,7 @@ describe("preparing a window for an update", () => {
 
   it("freezes before asking, and stays frozen when ready", async () => {
     const { calls, all } = steps({ hasUnsavedChanges: () => true });
-    expect(await prepareForUpdate(all)).toEqual({ ready: true });
+    expect(await prepareForUpdate(all)).toEqual({ ready: true, paths: ["/a.pdf"] });
     expect(calls).toEqual(["freeze", "started:false", "started:true", "confirm"]);
   });
 
@@ -202,7 +248,8 @@ describe("preparing a window for an update", () => {
     let modified = false;
     void work.track(new Promise<void>((resolve) => setTimeout(resolve, 120)).then(() => void (modified = true)));
     const confirmClose = vi.fn(async () => modified);
-    expect(await prepareForUpdate(steps({ settled: () => work.settled(), confirmClose }).all)).toEqual({ ready: true });
+    expect(await prepareForUpdate(steps({ settled: () => work.settled(), confirmClose }).all)).toMatchObject({ ready: true });
+    expect(await confirmClose.mock.results[0].value).toBe(true);
   });
 
   it("declines when something only the user can finish is open, even if work waits for it", async () => {
@@ -214,13 +261,118 @@ describe("preparing a window for an update", () => {
   });
 
   it("declines when work doesn't finish or something breaks", async () => {
-    const stuck = steps({ settled: () => new Promise(() => {}) });
-    expect(await prepareForUpdate(stuck.all, 60)).toMatchObject({ ready: false, reason: expect.stringMatching(/busy/) });
+    // Such as a print job whose printer never answers.
+    const work = new PendingWork();
+    void work.track(new Promise(() => {}), "printing");
+    const stuck = steps({ settled: () => work.settled(), busy: () => work.busy() });
+    expect(await prepareForUpdate(stuck.all, 60)).toEqual({ ready: false, reason: "Simpler PDF is still printing. Try again when it’s done." });
+    expect(stuck.calls).toEqual(["freeze", "started:false", "release"]);
     const error = vi.spyOn(console, "error").mockImplementation(() => {});
     const broken = steps({ confirmClose: () => Promise.reject(new Error("no")) });
     expect(await prepareForUpdate(broken.all)).toMatchObject({ ready: false });
     expect(broken.calls.at(-1)).toBe("release");
     error.mockRestore();
+  });
+});
+
+describe("an update that was called off meanwhile", () => {
+  /** The window's side of the protocol, with the backend's events and answers under control. */
+  function connect(prepare: (request: PrepareRequest) => Promise<PrepareAnswer | null>) {
+    const handlers = new Map<string, (payload: unknown) => void>();
+    const listen = <T>(event: string, handler: (payload: T) => void) => (handlers.set(event, handler as never), { dispose() {} });
+    const bridge = createTauriUpdateBridge(listen, new PendingWork());
+    const released = vi.fn();
+    bridge.onPrepare(prepare);
+    bridge.onRelease(released);
+    return { emit: (event: string, payload?: unknown) => handlers.get(event)!(payload), released };
+  }
+  let waiting = true;
+  const replies = () => vi.mocked(invoke).mock.calls.map(([, args]) => (args as { reply: object }).reply);
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+  const ask = vi.fn(async (_signal: AbortSignal) => true);
+  const freeze = vi.fn();
+  const prepare = (request: PrepareRequest) =>
+    prepareForUpdate({
+      signal: request.signal,
+      started: (unsaved) => request.started(unsaved),
+      freeze,
+      release: () => {},
+      settled: async () => {},
+      busy: () => null,
+      unfinished: () => null,
+      hasUnsavedChanges: () => true,
+      confirmClose: () => ask(request.signal),
+      paths: () => [],
+    });
+  beforeEach(() => {
+    waiting = true;
+    ask.mockReset().mockResolvedValue(true);
+    freeze.mockReset();
+    vi.mocked(invoke).mockReset().mockImplementation(async () => waiting);
+  });
+
+  it("unfreezes a window that only gets the request afterwards, without asking anything", async () => {
+    waiting = false;
+    const { emit, released } = connect(prepare);
+    emit("update-prepare", 1);
+    await settle();
+    expect(freeze).toHaveBeenCalledOnce();
+    expect(released).toHaveBeenCalledOnce();
+    expect(ask).not.toHaveBeenCalled();
+  });
+
+  it("does nothing more in a window that was blocked and gets both events at once", async () => {
+    const { emit, released } = connect(prepare);
+    emit("update-prepare", 1);
+    emit("update-release");
+    await settle();
+    expect(released).toHaveBeenCalledOnce();
+    expect(ask).not.toHaveBeenCalled();
+    expect(replies()).toEqual([{ type: "started", unsaved: false }]);
+  });
+
+  it("closes the question that is open, and doesn't answer for it", async () => {
+    ask.mockImplementation((signal) => new Promise((resolve) => signal.addEventListener("abort", () => resolve(false))));
+    const { emit, released } = connect(prepare);
+    emit("update-prepare", 1);
+    await settle();
+    expect(ask).toHaveBeenCalledOnce();
+    emit("update-release");
+    await settle();
+    expect(released).toHaveBeenCalledOnce();
+    expect(replies()).toEqual([
+      { type: "started", unsaved: false },
+      { type: "started", unsaved: true },
+    ]);
+  });
+
+  it("unfreezes when even its final answer comes too late", async () => {
+    ask.mockImplementation(async () => ((waiting = false), true));
+    const { emit, released } = connect(prepare);
+    emit("update-prepare", 1);
+    await settle();
+    expect(replies().at(-1)).toEqual({ type: "ready", paths: [] });
+    expect(released).toHaveBeenCalledOnce();
+  });
+
+  it("doesn't release a window for an older request than the one it prepares for", async () => {
+    let first!: (waiting: boolean) => void;
+    vi.mocked(invoke).mockImplementationOnce(() => new Promise((resolve) => (first = resolve as never)));
+    const { emit, released } = connect(prepare);
+    emit("update-prepare", 1);
+    emit("update-prepare", 2);
+    await settle();
+    first(false);
+    await settle();
+    expect(released).not.toHaveBeenCalled();
+    expect(vi.mocked(invoke)).toHaveBeenLastCalledWith("update_prepare_reply", { requestId: 2, reply: { type: "ready", paths: [] } });
+  });
+
+  it("answers pings while it waits for the user", async () => {
+    const { emit } = connect(() => new Promise(() => {}));
+    emit("update-prepare", 7);
+    emit("update-ping", 7);
+    expect(vi.mocked(invoke)).toHaveBeenLastCalledWith("update_prepare_reply", { requestId: 7, reply: { type: "alive" } });
   });
 });
 

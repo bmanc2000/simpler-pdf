@@ -1,5 +1,6 @@
 // Prints a version's section of CHANGELOG.md (without its heading). The release workflow
-// uses it for the GitHub release and, through latest.json, the app's update dialog.
+// uses it for the GitHub release. The app's update dialog gets the latest versions' sections
+// (through latest.json) and shows the ones that are new to the user.
 //
 //   node scripts/changelog.mjs 1.4.0
 import { readFileSync } from "node:fs";
@@ -17,6 +18,18 @@ export function changelogSection(markdown, version) {
     .trim();
   if (!text) throw new Error(`CHANGELOG.md's section "## ${version}" is empty`);
   return text;
+}
+
+/** That section and those of the `limit` - 1 versions before it, with their headings. */
+export function changelogSince(markdown, version, limit = 10) {
+  const headings = [...markdown.matchAll(/^## (\d\S*).*$/gm)];
+  const start = headings.findIndex(([, name]) => name === version);
+  // Throws if it's missing or empty.
+  changelogSection(markdown, version);
+  return headings
+    .slice(start, start + limit)
+    .map(([heading, name]) => `${heading.trim()}\n\n${changelogSection(markdown, name)}`)
+    .join("\n\n");
 }
 
 export const readChangelog = () => readFileSync(new URL("../CHANGELOG.md", import.meta.url), "utf8");

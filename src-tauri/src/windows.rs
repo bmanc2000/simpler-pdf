@@ -310,6 +310,11 @@ pub async fn open_queued(app: &AppHandle, take: impl FnOnce() -> Vec<PathBuf>) {
     }
 }
 
+/// Resolves once the files being opened now are on their way to their window.
+pub async fn opening_done(app: &AppHandle) {
+    drop(app.state::<Windows>().open_lock.lock().await);
+}
+
 /// Brings a window to the front. One that is still hidden waiting for its renderer
 /// is left alone: `renderer_ready` shows and focuses it (or the SHOW_ANYWAY_AFTER
 /// fallback does, after which it is raised like any other).

@@ -235,6 +235,25 @@ body:not(.has-tabs) .toolbar-center {
   }
 }
 
+/* The end section reaches this far in the narrowest windows: leave it less to cover, and stay on top. */
+@media (max-width: 560px) {
+  .toolbar-button[data-toolbar-item="update"] {
+    position: relative;
+    z-index: 1;
+  }
+
+  .toolbar:has([data-toolbar-item="update"]) .toolbar-end .toolbar-button-labeled {
+    flex: none;
+    justify-content: center;
+    width: 30px;
+    padding: 0;
+  }
+
+  .toolbar:has([data-toolbar-item="update"]) .toolbar-end .toolbar-button-label {
+    display: none;
+  }
+}
+
 .toolbar-button:disabled {
   opacity: 0.35;
   cursor: default;

@@ -65,10 +65,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
         run: |
+          # Notes for a rerun too: CHANGELOG.md may have been corrected (on a moved tag).
+          { echo; gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" --jq .body; } >> "$RUNNER_TEMP/notes.md"
           draft=$(gh release view "$TAG" --json isDraft --jq .isDraft 2>/dev/null || echo none)
           case "$draft" in
-            none) gh release create "$TAG" --draft --verify-tag --title "Simpler PDF ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" --generate-notes ;;
-            true) echo "Continuing with the existing draft" ;;
+            none) gh release create "$TAG" --draft --verify-tag --title "Simpler PDF ${TAG#v}" --notes-file "$RUNNER_TEMP/notes.md" ;;
+            true) gh release edit "$TAG" --notes-file "$RUNNER_TEMP/notes.md" && echo "Continuing with the existing draft" ;;
             *) echo "::error::$TAG is already published; release a new version instead of replacing its files"; exit 1 ;;
           esac
 

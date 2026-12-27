@@ -17,6 +17,8 @@ use tauri::{AppHandle, Manager};
 struct State {
     /// Setup has created the first window, so queued paths can be opened.
     started: bool,
+    /// An update is being installed: files wait until it is called off (or the app has restarted).
+    held: bool,
     paths: Vec<PathBuf>,
 }
 
@@ -28,11 +30,12 @@ pub struct LaunchQueue {
 
 impl LaunchQueue {
     /// Queues `paths`. Returns whether the queue should be flushed now (the app has
-    /// started); before that, setup flushes it once the first window exists.
+    /// started); before that, setup flushes it once the first window exists, and while it
+    /// is held, whoever holds it.
     pub fn push(&self, paths: Vec<PathBuf>) -> bool {
         let mut state = self.state.lock().unwrap();
         state.paths.extend(paths);
-        state.started
+        state.started && !state.held
     }
 
     /// Marks the app as started (its first window exists).
@@ -40,9 +43,26 @@ impl LaunchQueue {
         self.state.lock().unwrap().started = true;
     }
 
-    /// Everything queued so far.
+    /// Everything queued so far; nothing while held.
     pub fn take(&self) -> Vec<PathBuf> {
-        std::mem::take(&mut self.state.lock().unwrap().paths)
+        let mut state = self.state.lock().unwrap();
+        if state.held { Vec::new() } else { std::mem::take(&mut state.paths) }
+    }
+
+    pub fn hold(&self) {
+        self.state.lock().unwrap().held = true;
+    }
+
+    /// Ends `hold`. Returns whether files arrived meanwhile, so the queue should be flushed.
+    pub fn release(&self) -> bool {
+        let mut state = self.state.lock().unwrap();
+        state.held = false;
+        !state.paths.is_empty()
+    }
+
+    /// What is queued, which stays queued.
+    pub fn waiting(&self) -> Vec<PathBuf> {
+        self.state.lock().unwrap().paths.clone()
     }
 }
 
@@ -55,13 +75,39 @@ pub fn forwarded(app: &AppHandle, paths: Vec<PathBuf>) {
     };
     if queue.push(paths) {
         tauri::async_runtime::spawn(flush(app.clone()));
+    } else {
+        crate::updates::file_arrived(app);
     }
 }
 
-/// Opens this process's own files (called from setup, after the first window exists).
-pub fn start(app: &AppHandle) {
+/// Opens this process's own files, `own` (called from setup, after the first window
+/// exists), or what was open before an update restarted the app (see reopen.rs). Launches
+/// forwarded while the window was being built come after them.
+pub fn start(app: &AppHandle, own: Vec<PathBuf>) {
     app.state::<LaunchQueue>().start();
-    tauri::async_runtime::spawn(flush(app.clone()));
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let take = || {
+            let mut paths = crate::reopen::at_startup(&app, own);
+            paths.extend(app.state::<LaunchQueue>().take());
+            paths
+        };
+        crate::windows::open_queued(&app, take).await;
+    });
+}
+
+/// Files stay in the queue from now on; resolves once those taken before are on their way
+/// to their window.
+pub async fn hold(app: &AppHandle) {
+    app.state::<LaunchQueue>().hold();
+    crate::windows::opening_done(app).await;
+}
+
+/// Opens what arrived since `hold`.
+pub fn release(app: &AppHandle) {
+    if app.state::<LaunchQueue>().release() {
+        tauri::async_runtime::spawn(flush(app.clone()));
+    }
 }
 
 /// Brings the target window to the front and opens everything queued in it as tabs.
@@ -98,6 +144,22 @@ mod tests {
         // A launch without files still flushes, to bring the window to the front.
         assert!(queue.push(Vec::new()));
         assert_eq!(queue.take(), vec![p("a.pdf")]);
+    }
+
+    #[test]
+    fn files_wait_while_an_update_is_installed() {
+        let queue = LaunchQueue::default();
+        queue.start();
+        queue.hold();
+        assert!(!queue.push(vec![p("a.pdf")]));
+        assert!(queue.take().is_empty(), "a flush that was under way doesn't take them either");
+        assert_eq!(queue.waiting(), vec![p("a.pdf")]);
+        // The update was refused.
+        assert!(queue.release());
+        assert_eq!(queue.take(), vec![p("a.pdf")]);
+        queue.hold();
+        assert!(!queue.release(), "nothing to open");
+        assert!(queue.push(vec![p("b.pdf")]));
     }
 
     #[test]

@@ -56,21 +56,21 @@ export const updatesPlugin: Plugin = {
       return;
     }
 
-    let pill: Disposable | null = null;
+    let pill: { button: HTMLButtonElement; added: Disposable } | null = null;
     const render = () => {
-      if (controller.update && !pill) {
-        pill = toolbar.addButton({
-          id: "update",
+      if (controller.update) {
+        const title = `Update available: Simpler PDF ${controller.update.version}`;
+        if (!pill) {
+          const button = toolbar.createButton({ icon: "download", command: "updates.show", title, label: "Update available" });
           // At the default window size the end section has no room left for a labeled button.
-          section: "start",
-          order: 100,
-          icon: "download",
-          command: "updates.show",
-          title: `Update available: Simpler PDF ${controller.update.version}`,
-          label: "Update available",
-        });
-      } else if (!controller.update && pill) {
-        pill.dispose();
+          pill = { button, added: toolbar.add({ id: "update", section: "start", order: 100, element: button }) };
+        } else if (pill.button.title !== title) {
+          // A later check found a newer one still.
+          pill.button.title = title;
+          pill.button.setAttribute("aria-label", title);
+        }
+      } else if (pill) {
+        pill.added.dispose();
         pill = null;
       }
       dialog.render(controller.dialog && dialogView(controller.dialog, controller.progress));
@@ -100,7 +100,7 @@ export const updatesPlugin: Plugin = {
     subscriptions.add({
       dispose: () => {
         clearTimeout(timer);
-        pill?.dispose();
+        pill?.added.dispose();
         dialog.render(null);
       },
     });
