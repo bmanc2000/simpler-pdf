@@ -3,7 +3,7 @@ import { pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 
 // cheerio (webdriverio's getHTML) runs on newer parser packages than it declares: see "overrides" in
-// package.json and scripts/patch-domutils.mjs. Load it from webdriverio, the way webdriverio does.
+// package.json and tools/domutils-compat. Load it from webdriverio, the way webdriverio does.
 describe("cheerio with the overridden parser packages", () => {
   it("parses, selects and serializes", async () => {
     const fromWebdriverio = createRequire(createRequire(import.meta.url).resolve("webdriverio"));
