@@ -146,6 +146,63 @@ export interface Host {
   onCloseRequested?(guard: () => Promise<boolean>): Disposable;
   /** The installed app's version, e.g. "1.1.0". */
   appVersion?(): Promise<string>;
+  /** Finding and installing new versions; only the desktop app can. */
+  readonly updates?: UpdateBridge;
+}
+
+/** A newer version of the app. */
+export interface UpdateInfo {
+  currentVersion: string;
+  version: string;
+  /** What's new, in a few lines. Comes from the network: only ever show it as text. */
+  notes: string | null;
+  /** The release's web page. */
+  releaseUrl: string;
+}
+
+/** How far an update the user started (in any window) has come. */
+export type UpdateProgress =
+  | { phase: "idle" }
+  | { phase: "downloading"; downloaded: number; total: number | null }
+  /** Windows are asking to save changes. */
+  | { phase: "preparing" }
+  | { phase: "installing" };
+
+export type UpdateCheck =
+  | { status: "available"; update: UpdateInfo }
+  | { status: "current"; currentVersion: string }
+  /** This copy can't update itself; `reason` says why. */
+  | { status: "unavailable"; currentVersion: string; reason: string };
+
+/** Whether a window is ready for the app to exit; `reason` (for the user) is null when they canceled. */
+export type PrepareAnswer = { ready: true } | { ready: false; reason: string | null };
+
+export interface UpdateBridge {
+  /** What is known so far, for a window that opens later. */
+  status(): Promise<{ update: UpdateInfo | null; progress: UpdateProgress }>;
+  /** Checks at most once per launch, whichever window asks first; the result comes through onFound. */
+  checkAtStartup(): Promise<void>;
+  /** Checks now. */
+  check(): Promise<UpdateCheck>;
+  /**
+   * Downloads, verifies and installs `version` (the one last found), after every window
+   * agreed. The app restarts; this resolves only if it was called off, and rejects if it failed.
+   */
+  install(version: string): Promise<{ reason: string | null }>;
+  /** Stops the download. */
+  cancel(): void;
+  /** A check in any window finished: the newer version, or null if there is none. */
+  onFound(callback: (update: UpdateInfo | null) => void): Disposable;
+  onProgress(callback: (progress: UpdateProgress) => void): Disposable;
+  /**
+   * Asked before the app exits to install an update. The window saves what it must and stays
+   * frozen once it answered "ready". Call `started` at once, and again with true before asking the user something.
+   */
+  onPrepare(handler: (started: (unsaved: boolean) => void) => Promise<PrepareAnswer>): Disposable;
+  /** The update was called off or failed: carry on as before. */
+  onRelease(callback: () => void): Disposable;
+  /** Resolves once files and tabs on their way into this window have been handed to its callbacks. */
+  arrivals(): Promise<void>;
 }
 
 export interface DefaultViewerStatus {

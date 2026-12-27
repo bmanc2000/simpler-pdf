@@ -4,9 +4,11 @@ import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import type { AiBridge } from "../shared/ai/types";
 import type { Disposable } from "../core/disposable";
 import { toDisposable } from "../core/disposable";
+import { PendingWork } from "../core/pending-work";
 import { createTauriAiBridge } from "./tauri-ai";
 import { invokeRaw } from "./tauri-ipc";
-import type { CommentEdit, DefaultViewerStatus, Host, OpenedFile, PrinterInfo, PrintJobOptions, SavedFile, ScreenPoint, TabPayload } from "./types";
+import { createTauriUpdateBridge } from "./tauri-updates";
+import type { CommentEdit, DefaultViewerStatus, Host, OpenedFile, PrinterInfo, PrintJobOptions, SavedFile, ScreenPoint, TabPayload, UpdateBridge } from "./types";
 
 /** A file whose bytes wait in the backend's staging store (see src-tauri/src/files.rs). */
 interface StagedFile {
@@ -43,6 +45,9 @@ export class TauriHost implements Host {
   readonly supportsWindows = true;
   readonly ai: AiBridge = createTauriAiBridge();
   private readonly current = getCurrentWebviewWindow();
+  /** Files and tabs whose bytes are still being fetched. */
+  private readonly arrivals = new PendingWork();
+  readonly updates: UpdateBridge = createTauriUpdateBridge((event, handler) => this.listen(event, handler), this.arrivals);
 
   private listen<T>(event: string, handler: (payload: T) => void): Disposable {
     const unlisten = this.current.listen<T>(event, (e) => handler(e.payload));
@@ -68,7 +73,7 @@ export class TauriHost implements Host {
   }
 
   onFileOpened(callback: (file: OpenedFile) => void): Disposable {
-    return this.listen<StagedFile>("file-opened", (staged) => void unstage(staged).then(callback, (error) => console.error(error)));
+    return this.listen<StagedFile>("file-opened", (staged) => void this.arrivals.track(unstage(staged).then(callback, (error) => console.error(error))));
   }
 
   onCommand(callback: (commandId: string) => void): Disposable {
@@ -111,7 +116,7 @@ export class TauriHost implements Host {
   }
 
   onTabAdopted(callback: (payload: TabPayload) => void): Disposable {
-    return this.listen<StagedTab>("tab-adopted", (staged) => void unstage(staged).then(callback, (error) => console.error(error)));
+    return this.listen<StagedTab>("tab-adopted", (staged) => void this.arrivals.track(unstage(staged).then(callback, (error) => console.error(error))));
   }
 
   closeWindow(): void {

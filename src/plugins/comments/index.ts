@@ -120,7 +120,7 @@ export const commentsPlugin: Plugin = {
       const previous = queues.get(tab.viewer) ?? Promise.resolve();
       const next = previous.then(() => applyNow(tab, edits));
       queues.set(tab.viewer, next.catch(() => {}));
-      return next;
+      return workspace.pendingWork.track(next);
     };
     const applyNow = async (tab: Tab, edits: CommentEdit[]): Promise<boolean> => {
       const doc = tab.viewer.document;
@@ -775,5 +775,12 @@ export const commentsPlugin: Plugin = {
       }),
     );
     subscriptions.add({ dispose: () => abort?.abort() });
+    subscriptions.add(
+      workspace.pendingWork.addDraftCheck(() =>
+        [...(container?.querySelectorAll<HTMLTextAreaElement>(".spdf-reply-input") ?? [])].some((input) => input.value.trim())
+          ? "A reply to a comment isn’t finished. Send or cancel it, then try again."
+          : null,
+      ),
+    );
   },
 };

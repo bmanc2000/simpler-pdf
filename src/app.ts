@@ -2,10 +2,12 @@ import { CommandRegistry, formatKeybinding, KeybindingService } from "./core/com
 import { DisposableStore } from "./core/disposable";
 import { EventBus } from "./core/event-bus";
 import { PluginManager, type AppEvents, type Plugin, type PluginContext } from "./core/plugin";
+import { prepareForUpdate } from "./core/prepare-update";
 import { readyAfter } from "./core/startup";
-import type { Host, OpenedFile, TabPayload } from "./host";
+import type { Host, OpenedFile, TabPayload, UpdateBridge } from "./host";
 import { showAbout } from "./ui/about";
 import { brandMark } from "./ui/brand";
+import { WindowFreeze } from "./ui/freeze";
 import { Overlays } from "./ui/overlays";
 import { Sidebar } from "./ui/sidebar";
 import { Toolbar } from "./ui/toolbar";
@@ -14,7 +16,6 @@ import { ActiveViewer } from "./workspace/active-viewer";
 import { Workspace, type DropTarget, type Tab } from "./workspace/workspace";
 
 const APP_NAME = "Simpler PDF";
-export const RELEASES_URL = "https://github.com/bmanc2000/simpler-pdf/releases";
 
 function requireElement<T extends HTMLElement>(root: ParentNode, selector: string): T {
   const element = root.querySelector<T>(selector);
@@ -38,6 +39,7 @@ export class App {
   private readonly disposables = new DisposableStore();
   private readonly activeViewerSubscriptions = new DisposableStore();
   private readonly welcome: HTMLElement;
+  private readonly freeze = new WindowFreeze(this.commands);
 
   constructor(
     readonly host: Host,
@@ -83,6 +85,7 @@ export class App {
     this.disposables.add(host.onTabRequested((tabId) => this.handOver(tabId)));
     this.workspace.closeGuard = (tabs) => this.confirmClose(tabs);
     if (host.onCloseRequested) this.disposables.add(host.onCloseRequested(() => this.confirmClose(this.workspace.tabs)));
+    if (host.updates) this.wireUpdates(host.updates);
     this.setupDragAndDrop(root);
     requireElement<HTMLButtonElement>(root, "#welcomeOpen").addEventListener("click", () => void this.commands.execute("file.open"));
     requireElement<HTMLButtonElement>(root, "#welcomeAbout").addEventListener("click", () => void this.commands.execute("app.about"));
@@ -116,7 +119,11 @@ export class App {
    * Opens a file in a new tab, or switches to it if that file is already open.
    * `state` restores the page/zoom/password of a tab moved from elsewhere.
    */
-  async openFile(file: OpenedFile, state: Partial<TabPayload> = {}, target?: DropTarget): Promise<Tab | undefined> {
+  openFile(file: OpenedFile, state: Partial<TabPayload> = {}, target?: DropTarget): Promise<Tab | undefined> {
+    return this.workspace.pendingWork.track(this.openNow(file, state, target));
+  }
+
+  private async openNow(file: OpenedFile, state: Partial<TabPayload>, target?: DropTarget): Promise<Tab | undefined> {
     const existing = file.path ? this.workspace.findTab((tab) => tab.path === file.path) : undefined;
     if (existing && !target) {
       this.workspace.activate(existing);
@@ -138,7 +145,11 @@ export class App {
   }
 
   /** Saves the tab's document to its file (or asks where, if it has none). Resolves to whether it was saved. */
-  async save(tab: Tab, as = false): Promise<boolean> {
+  save(tab: Tab, as = false): Promise<boolean> {
+    return this.workspace.pendingWork.track(this.saveNow(tab, as));
+  }
+
+  private async saveNow(tab: Tab, as: boolean): Promise<boolean> {
     const doc = tab.viewer.document;
     if (!doc) return false;
     try {
@@ -162,6 +173,33 @@ export class App {
       this.overlays.toast(`Could not save “${tab.name}”: ${error instanceof Error ? error.message : String(error)}`, "error", 8000);
       return false;
     }
+  }
+
+  /** An update exits the app without the usual close events, so it asks every window first. */
+  private wireUpdates(updates: UpdateBridge): void {
+    const { workspace, freeze } = this;
+    const release = () => {
+      freeze.release();
+      this.toolbar.refresh();
+    };
+    this.disposables.add(
+      updates.onPrepare((started) =>
+        prepareForUpdate({
+          freeze: () => freeze.freeze(),
+          release,
+          started,
+          settled: async () => {
+            await updates.arrivals();
+            await workspace.pendingWork.settled();
+          },
+          unfinished: () =>
+            this.overlays.dialogOpen() ? "A dialog is open in one of Simpler PDF’s windows. Finish or close it, then try again." : workspace.pendingWork.draft(),
+          hasUnsavedChanges: () => workspace.tabs.some((tab) => tab.viewer.modified),
+          confirmClose: () => this.confirmClose(workspace.tabs),
+        }),
+      ),
+    );
+    this.disposables.add(updates.onRelease(release));
   }
 
   private closePrompt: Promise<boolean> | null = null;
@@ -204,7 +242,7 @@ export class App {
   /** Gives one of this window's tabs to another window, then closes it here. */
   private async handOver(tabId: string): Promise<TabPayload | null> {
     const tab = this.workspace.findTab((t) => t.id === tabId);
-    if (!tab?.viewer.document) return null;
+    if (!tab?.viewer.document || this.freeze.active) return null;
     const payload = await this.workspace.snapshot(tab);
     this.workspace.close(tab);
     // A window emptied by dragging its last tab elsewhere goes away, like in a browser.
@@ -216,10 +254,13 @@ export class App {
   /** Moves a tab into a new window of its own. */
   async moveToNewWindow(tab: Tab, at?: { x: number; y: number }): Promise<void> {
     if (!tab.viewer.document) return;
-    const payload = await this.workspace.snapshot(tab);
-    await this.host.detachTab(payload, at);
-    this.workspace.close(tab);
-    if (!this.workspace.tabs.length) this.host.closeWindow();
+    const move = async () => {
+      const payload = await this.workspace.snapshot(tab);
+      await this.host.detachTab(payload, at);
+      this.workspace.close(tab);
+      if (!this.workspace.tabs.length) this.host.closeWindow();
+    };
+    await this.workspace.pendingWork.track(move());
   }
 
   private wireWorkspace(): void {
@@ -258,9 +299,12 @@ export class App {
     this.disposables.add(this.sidebar.events.on("toggled", (payload) => this.events.emit("sidebar:toggled", payload)));
 
     this.disposables.add(
-      this.workspace.events.on("tab:foreign-drop", async ({ data, target }) => {
-        const payload = await this.host.requestTab(data.windowId, data.tabId);
-        if (payload) await this.openFile(payload, payload, target);
+      this.workspace.events.on("tab:foreign-drop", ({ data, target }) => {
+        const take = async () => {
+          const payload = await this.host.requestTab(data.windowId, data.tabId);
+          if (payload) await this.openFile(payload, payload, target);
+        };
+        void this.workspace.pendingWork.track(take());
       }),
     );
     this.disposables.add(this.workspace.events.on("tab:dragged-out", ({ tab, at }) => void this.moveToNewWindow(tab, at)));
@@ -315,24 +359,6 @@ export class App {
       run: () => void this.save(workspace.activeTab!),
     });
     this.commands.register({ id: "file.saveAs", title: "Save As…", keybindings: ["Shift+Mod+S"], allowInInput: true, isEnabled: canSave, run: () => void this.save(workspace.activeTab!, true) });
-    this.commands.register({
-      id: "app.checkForUpdates",
-      title: "Check for Updates…",
-      run: async () => {
-        const version = (await this.host.appVersion?.().catch(() => null)) ?? null;
-        const choice = await this.overlays.choose({
-          title: version ? `Simpler PDF ${version}` : "Simpler PDF",
-          message:
-            "New versions are published on the Releases page. Download the installer for your system and run it: it replaces the installed version and keeps your settings.",
-          choices: [
-            { id: "close", label: "Close" },
-            { id: "open", label: "Open Releases Page", primary: true },
-          ],
-          cancelId: "close",
-        });
-        if (choice === "open") await this.host.openExternal?.(RELEASES_URL);
-      },
-    });
     const about = async (licenses: boolean) =>
       showAbout(document.body, {
         version: (await this.host.appVersion?.().catch(() => null)) ?? null,

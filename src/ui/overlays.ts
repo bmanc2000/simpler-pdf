@@ -1,4 +1,5 @@
 import { h } from "./dom";
+import { UPDATE_LAYER } from "./freeze";
 
 export interface MenuItem {
   label: string;
@@ -19,6 +20,11 @@ export class Overlays {
     const toast = h("div", { class: `toast toast-${kind}` }, message);
     this.toasts.append(toast);
     setTimeout(() => toast.remove(), timeoutMs);
+  }
+
+  /** Whether a dialog waits for the user, other than the update dialog itself and About. */
+  dialogOpen(): boolean {
+    return !!this.root.querySelector(`.modal-backdrop:not(.${UPDATE_LAYER}, .about-backdrop)`);
   }
 
   /** Resolves with the entered text, or null if the dialog was cancelled. */

@@ -1,4 +1,5 @@
 import { EventBus } from "../core/event-bus";
+import { PendingWork } from "../core/pending-work";
 import type { ScreenPoint, TabPayload } from "../host/types";
 import { h, svg } from "../ui/dom";
 import { icons } from "../ui/icons";
@@ -114,6 +115,8 @@ export class Group {
 export class Workspace {
   readonly events = new EventBus<WorkspaceEvents>();
   readonly groups: Group[] = [];
+  /** Changes to documents under way in this window; an update waits for them before restarting the app. */
+  readonly pendingWork = new PendingWork();
   /** Set once the host reports it; tags tab drags so other windows can claim them. */
   windowId = 0;
   private focused: Group;

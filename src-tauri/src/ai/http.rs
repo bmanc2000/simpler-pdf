@@ -3,7 +3,6 @@
 
 use super::types::{AiError, AiResult};
 use serde_json::Value;
-use std::sync::Once;
 
 /// One server-sent event.
 #[derive(Debug, PartialEq)]
@@ -107,13 +106,7 @@ pub async fn read_sse(
 
 /// The shared client: rustls with the OS's certificate verifier, no OpenSSL.
 pub fn client() -> reqwest::Client {
-    static PROVIDER: Once = Once::new();
-    PROVIDER.call_once(|| {
-        // Deprecated in rustls 0.23.48 only because ring has no post-quantum key
-        // exchange. Switching to another provider (e.g. aws-lc-rs) is a separate decision.
-        #[allow(deprecated)]
-        let _ = rustls::crypto::ring::default_provider().install_default();
-    });
+    crate::tls::ensure_provider();
     reqwest::Client::builder()
         .connect_timeout(std::time::Duration::from_secs(30))
         .user_agent(concat!("SimplerPDF/", env!("CARGO_PKG_VERSION")))

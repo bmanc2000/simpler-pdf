@@ -6,6 +6,8 @@ mod launch;
 mod menu;
 mod print;
 mod saving;
+mod tls;
+mod updates;
 mod windows;
 
 use files::{Staging, pdf_paths_from_args};
@@ -25,9 +27,12 @@ pub fn run() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
+        // Used from updates.rs only: no window is granted the plugin's own commands.
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(Staging::default())
         .manage(Windows::default())
         .manage(LaunchQueue::default())
+        .manage(updates::Updates::default())
         .menu(menu::build)
         .on_menu_event(|app, event| menu::on_event(app, event.id().as_ref()))
         .setup(|app| {
@@ -59,6 +64,11 @@ pub fn run() {
             print::print,
             default_app::default_viewer_status,
             default_app::make_default_viewer,
+            updates::update_status,
+            updates::update_check,
+            updates::update_install,
+            updates::update_cancel,
+            updates::update_prepare_reply,
             ai::ai_get_settings,
             ai::ai_save_settings,
             ai::ai_set_key,

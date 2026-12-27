@@ -9,6 +9,7 @@ import { outlinePlugin } from "./outline";
 import { printPlugin } from "./print";
 import { sidebarTogglePlugin } from "./sidebar-toggle";
 import { thumbnailsPlugin } from "./thumbnails";
+import { updatesPlugin } from "./updates";
 import { zoomPlugin } from "./zoom";
 
 /** Everything Simpler PDF ships with. Each entry is an independent, removable plugin. */
@@ -24,4 +25,5 @@ export const builtinPlugins: Plugin[] = [
   commentsPlugin,
   aiChatPlugin,
   defaultViewerPlugin,
+  updatesPlugin,
 ];

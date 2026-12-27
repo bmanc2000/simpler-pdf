@@ -17,6 +17,15 @@
       "dangerousDisableAssetCspModification": false
     }
   },
+  "plugins": {
+    "updater": {
+      "endpoints": [
+        "https://github.com/bmanc2000/simpler-pdf/releases/latest/download/latest.json"
+      ],
+      "pubkey": "REPLACE_WITH_UPDATER_PUBLIC_KEY",
+      "requireSignedVersion": true
+    }
+  },
   "bundle": {
     "active": true,
     "targets": [

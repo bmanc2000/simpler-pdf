@@ -18,7 +18,6 @@ use settings::{AiSettingsView, OsKeyring, SecretBox, SettingsStore};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 use tauri::ipc::Request;
 use tauri::{AppHandle, Manager, WebviewWindow};
 use types::{AiError, AiResult, Cancel, ChatRequest, PROVIDER_IDS, ProviderEvent};
@@ -121,16 +120,6 @@ pub async fn ai_chat(app: AppHandle, window: WebviewWindow, request: Request<'_>
     Ok(())
 }
 
-/// Resolves when the window has closed: its answers aren't wanted any more.
-async fn window_closed(app: &AppHandle, label: &str) {
-    loop {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        if app.get_webview_window(label).is_none() {
-            return;
-        }
-    }
-}
-
 async fn run_chat(app: AppHandle, label: String, chat: ChatRequest) {
     let request_id = chat.request_id.clone();
     let send = |mut event: Value| {
@@ -148,7 +137,8 @@ async fn run_chat(app: AppHandle, label: String, chat: ChatRequest) {
     let outcome = tokio::select! {
         biased;
         _ = cancel.cancelled() => Err(AiError::Cancelled),
-        _ = window_closed(&app, &label) => Err(AiError::Cancelled),
+        // The window has closed: its answers aren't wanted any more.
+        _ = windows::closed(&app, &label) => Err(AiError::Cancelled),
         result = state.answer(&chat, &cancel, &emit) => result,
     };
     state.running.lock().unwrap().remove(&request_id);

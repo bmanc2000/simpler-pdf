@@ -203,6 +203,38 @@ body:not(.has-tabs) .toolbar-center {
   color: var(--accent-contrast);
 }
 
+/* "Update available": the one filled button, and only an icon in narrow windows. */
+.toolbar-button[data-toolbar-item="update"] {
+  flex: none;
+  margin-left: 8px;
+  background: var(--accent);
+  color: var(--accent-contrast);
+}
+
+.toolbar-button[data-toolbar-item="update"]:hover:not(:disabled) {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  filter: brightness(1.08);
+}
+
+@media (max-width: 860px) {
+  .toolbar-button[data-toolbar-item="update"] {
+    justify-content: center;
+    width: 36px;
+    margin-left: 2px;
+    padding: 0;
+  }
+
+  .toolbar-button[data-toolbar-item="update"] .toolbar-button-label {
+    display: none;
+  }
+
+  /* Next to the page controls, not over them. */
+  .toolbar:has([data-toolbar-item="update"]) {
+    grid-template-columns: minmax(max-content, 1fr) auto 1fr;
+  }
+}
+
 .toolbar-button:disabled {
   opacity: 0.35;
   cursor: default;
@@ -2191,6 +2223,67 @@ kbd {
 .info-bar-close:hover {
   background: var(--bg-hover);
   color: var(--text);
+}
+
+/* ---------- Updates ---------- */
+
+.update-dialog {
+  display: flex;
+  flex-direction: column;
+  width: min(460px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+}
+
+.update-notes {
+  flex: 0 1 auto;
+  min-height: 60px;
+  max-height: 260px;
+  padding: 12px 16px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--bg-chrome);
+  overflow-wrap: anywhere;
+}
+
+.update-notes :is(h3, h4) {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.update-notes :is(p, ul) {
+  margin: 0 0 6px;
+}
+
+.update-notes ul {
+  padding-left: 18px;
+}
+
+.update-notes li + li {
+  margin-top: 4px;
+}
+
+.update-release-link {
+  align-self: flex-start;
+  margin-top: 8px;
+}
+
+.update-notice,
+.update-error {
+  margin: 12px 0 0;
+}
+
+.update-error {
+  color: var(--danger);
+}
+
+.update-setting {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 14px;
+  color: var(--text-muted);
 }
 
 /* ---------- About ---------- */
