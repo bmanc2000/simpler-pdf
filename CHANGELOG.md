@@ -4,6 +4,10 @@ What's new in each version of Simpler PDF, for the people who use it. The releas
 workflow puts a version's section on its GitHub release and in the app's update
 dialog, so keep it to a few short, plain bullets.
 
+## 1.4.1 (2026-12-29)
+
+- A small release to check that updating from inside the app works. Nothing else has changed.
+
 ## 1.4.0 (2026-12-29)
 
 - Simpler PDF can update itself: when there is a new version, an **Update available** button appears in the toolbar. It shows what's new, installs the update when you say so, and opens your documents again.
