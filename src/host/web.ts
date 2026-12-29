@@ -57,7 +57,7 @@ export class WebHost implements Host {
           const name = decodeURIComponent(new URL(url, location.href).pathname.split("/").pop() || "document.pdf");
           for (const listener of this.fileListeners) listener({ name, data: new Uint8Array(buffer) });
         })
-        .catch((error) => console.error(`Could not load ${url}`, error));
+        .catch((error) => console.error("Could not load", url, error));
     }
   }
 
