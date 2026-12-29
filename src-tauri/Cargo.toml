@@ -29,7 +29,7 @@ keyring = "4"
 base64 = "0.23"
 sha2 = "0.11"
 # Comments: reading PDFs to append annotations in an incremental update (see src/annotate.rs).
-lopdf = { version = "0.47", default-features = false }
+lopdf = { version = "0.48", default-features = false }
 # In-app updates (see src/updates.rs). Without "zip": releases publish the plain installers.
 tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls"] }
 
