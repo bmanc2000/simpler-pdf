@@ -34,6 +34,11 @@ impl Staging {
         self.known.lock().unwrap().insert(path.to_path_buf());
     }
 
+    /// Whether the app opened or saved `path`.
+    pub fn knows(&self, path: &Path) -> bool {
+        self.known.lock().unwrap().contains(path)
+    }
+
     /// Whether Save may overwrite `path`: a file the app opened or saved, and still as it
     /// was when this copy of the document was opened or last saved (`expected`, from
     /// FileStamp::token). Each open document carries its own token, so one window can't

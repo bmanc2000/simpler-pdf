@@ -14,6 +14,8 @@ export interface Command {
 
 export class CommandRegistry {
   private commands = new Map<string, Command>();
+  /** While set, every command counts as disabled (the window is about to close for an update). */
+  suspended = false;
 
   register(command: Command): Disposable {
     if (this.commands.has(command.id)) {
@@ -35,12 +37,12 @@ export class CommandRegistry {
 
   isEnabled(id: string): boolean {
     const command = this.commands.get(id);
-    return !!command && (command.isEnabled?.() ?? true);
+    return !this.suspended && !!command && (command.isEnabled?.() ?? true);
   }
 
   async execute(id: string): Promise<boolean> {
     const command = this.commands.get(id);
-    if (!command || !(command.isEnabled?.() ?? true)) return false;
+    if (!command || !this.isEnabled(id)) return false;
     await command.run();
     return true;
   }

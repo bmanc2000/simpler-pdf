@@ -226,6 +226,23 @@ pub fn deliver(app: &AppHandle, label: &str, send: impl FnOnce(&AppHandle, &str)
     }
 }
 
+/// Resolves when the window has closed (not while it is still being built).
+pub async fn closed(app: &AppHandle, label: &str) {
+    loop {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        if !app.state::<Windows>().state.lock().unwrap().contains_key(label) {
+            return;
+        }
+    }
+}
+
+/// The labels of every open window, including ones still being built, oldest first.
+pub fn open_labels(app: &AppHandle) -> Vec<String> {
+    let mut labels: Vec<String> = app.state::<Windows>().state.lock().unwrap().keys().cloned().collect();
+    labels.sort_by_key(|label| id_of(label));
+    labels
+}
+
 pub fn emit_to<S: Serialize + Clone>(app: &AppHandle, label: &str, event: &str, payload: S) {
     if let Err(error) = app.emit_to(EventTarget::webview_window(label), event, payload) {
         log::warn!("could not send {event} to {label}: {error}");
@@ -293,10 +310,15 @@ pub async fn open_queued(app: &AppHandle, take: impl FnOnce() -> Vec<PathBuf>) {
     }
 }
 
+/// Resolves once the files being opened now are on their way to their window.
+pub async fn opening_done(app: &AppHandle) {
+    drop(app.state::<Windows>().open_lock.lock().await);
+}
+
 /// Brings a window to the front. One that is still hidden waiting for its renderer
 /// is left alone: `renderer_ready` shows and focuses it (or the SHOW_ANYWAY_AFTER
 /// fallback does, after which it is raised like any other).
-fn reveal(app: &AppHandle, label: &str) {
+pub fn reveal(app: &AppHandle, label: &str) {
     let visible = app.state::<Windows>().state.lock().unwrap().get(label).is_some_and(|entry| entry.ready || entry.shown);
     if !visible {
         return;
@@ -395,6 +417,9 @@ struct DetachMeta {
 /// needs the event loop that the command would be blocking).
 #[tauri::command]
 pub async fn detach_tab(app: AppHandle, window: WebviewWindow, request: Request<'_>) -> Result<(), String> {
+    if crate::updates::installing(&app) {
+        return Err("Simpler PDF is about to restart to install an update.".into());
+    }
     let (meta, bytes): (DetachMeta, Vec<u8>) = raw_request(&request)?;
     let size = window
         .inner_size()

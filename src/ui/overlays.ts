@@ -1,4 +1,5 @@
 import { h } from "./dom";
+import { UPDATE_LAYER } from "./freeze";
 
 export interface MenuItem {
   label: string;
@@ -19,6 +20,11 @@ export class Overlays {
     const toast = h("div", { class: `toast toast-${kind}` }, message);
     this.toasts.append(toast);
     setTimeout(() => toast.remove(), timeoutMs);
+  }
+
+  /** Whether a dialog waits for the user, other than the update dialog itself and About. */
+  dialogOpen(): boolean {
+    return !!this.root.querySelector(`.modal-backdrop:not(.${UPDATE_LAYER}, .about-backdrop)`);
   }
 
   /** Resolves with the entered text, or null if the dialog was cancelled. */
@@ -79,9 +85,9 @@ export class Overlays {
 
   /**
    * A modal question with buttons; resolves to the chosen button's id, or
-   * `cancelId` when dismissed with Escape. The first primary choice has focus.
+   * `cancelId` when dismissed with Escape or by `signal`. The first primary choice has focus.
    */
-  choose(options: { title: string; message?: string; choices: { id: string; label: string; primary?: boolean; danger?: boolean }[]; cancelId: string }): Promise<string> {
+  choose(options: { title: string; message?: string; choices: { id: string; label: string; primary?: boolean; danger?: boolean }[]; cancelId: string; signal?: AbortSignal }): Promise<string> {
     return new Promise((resolve) => {
       const buttons = options.choices.map((choice) => {
         const kind = choice.danger ? " button-danger" : choice.primary ? " button-primary" : "";
@@ -97,7 +103,10 @@ export class Overlays {
         h("div", { class: "modal-actions" }, ...buttons),
       );
       const backdrop = h("div", { class: "modal-backdrop" }, dialog);
+      const cancel = () => finish(options.cancelId);
+      options.signal?.addEventListener("abort", cancel, { once: true });
       const finish = (id: string) => {
+        options.signal?.removeEventListener("abort", cancel);
         backdrop.remove();
         resolve(id);
       };

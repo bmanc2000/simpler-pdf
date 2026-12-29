@@ -6,4 +6,4 @@ export function createHost(): Host {
   return isTauri() ? new TauriHost() : new WebHost();
 }
 
-export type { DefaultViewerStatus, Host, OpenedFile, PrinterInfo, PrintJobOptions, ScreenPoint, TabPayload } from "./types";
+export type { DefaultViewerStatus, Host, OpenedFile, PrinterInfo, PrintJobOptions, ScreenPoint, TabPayload, UpdateBridge, UpdateInfo, UpdateProgress } from "./types";

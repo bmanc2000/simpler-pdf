@@ -24,10 +24,12 @@ export function jobOptions({ settings, layout }: PrintDialogResult): PrintJobOpt
 export const printPlugin: Plugin = {
   id: "simple-pdf.print",
   name: "Print",
-  activate({ viewer, commands, toolbar, host, overlays, subscriptions }) {
+  activate({ viewer, commands, toolbar, host, overlays, workspace, subscriptions }) {
     let busy = false;
     const sizeCache = new WeakMap<PDFDocumentProxy, Promise<PageSize[]>>();
 
+    // Tracked until the printer (or the system's dialog) has the job: an update that restarted
+    // the app before would cut it short. No dialog of ours is open during that last part.
     const print = async () => {
       const doc = viewer.document;
       const container = document.getElementById("printContainer");
@@ -75,7 +77,7 @@ export const printPlugin: Plugin = {
       }
     };
 
-    subscriptions.add(commands.register({ id: "file.print", title: "Print…", keybindings: ["Mod+P"], allowInInput: true, isEnabled: () => !!viewer.document && !busy, run: print }));
+    subscriptions.add(commands.register({ id: "file.print", title: "Print…", keybindings: ["Mod+P"], allowInInput: true, isEnabled: () => !!viewer.document && !busy, run: () => workspace.pendingWork.track(print(), "printing") }));
     subscriptions.add(toolbar.addButton({ id: "print", section: "end", order: 20, icon: "print", command: "file.print" }));
   },
 };

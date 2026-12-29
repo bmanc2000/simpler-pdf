@@ -30,6 +30,8 @@ base64 = "0.23"
 sha2 = "0.11"
 # Comments: reading PDFs to append annotations in an incremental update (see src/annotate.rs).
 lopdf = { version = "0.47", default-features = false }
+# In-app updates (see src/updates.rs). Without "zip": releases publish the plain installers.
+tauri-plugin-updater = { version = "2.14.1", default-features = false, features = ["rustls-tls"] }
 
 [target.'cfg(windows)'.dependencies]
 # Printing through the WebView2 COM API. webview2-com and windows must be the versions
@@ -43,6 +45,8 @@ windows-sys = { version = "0.101", features = ["Win32_System_Registry", "Win32_U
 # Printing through WebKitGTK; the same versions wry already uses.
 webkit2gtk = "3"
 gtk = "0.19"
+# Where a downloaded .deb waits for apt (see src/updates.rs).
+tempfile = "3"
 
 [dev-dependencies]
 # The AI tests' mock HTTP server.

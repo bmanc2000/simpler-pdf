@@ -2,7 +2,7 @@
 
 Simple PDF has a small core (open a document, show it) and puts everything else
 in plugins: the bookmarks, thumbnails and comments panels, find, print, zoom,
-page navigation, middle-button grab to pan, and the Ask AI panel. New features
+page navigation, middle-button grab to pan, in-app updates, and the Ask AI panel. New features
 use the same API, so look at [`src/plugins/`](../src/plugins) for working
 examples.
 
@@ -40,8 +40,8 @@ runtime plugins loaded after startup, call
 | `toolbar` | `addButton({ id, section, order, icon, command, label? })` (`label` shows text beside the icon, like *Ask AI*) or `add({ id, section, order, element })` for custom controls. Sections are `start`, `center` and `end`. Call `refresh()` after state changes that affect `isEnabled`. |
 | `sidebar` | `addPanel({ id, title, icon, order, render(container) })`. `render` runs lazily the first time the panel is shown. You can also call `open(id)`, `close()` and `toggle()`. |
 | `overlays` | `toast(message)`, `prompt({...})` (also `multiline`, `required`), `choose({ title, choices, cancelId })` for a question with buttons, `progress(title, onCancel)`, `contextMenu(x, y, items)`. |
-| `workspace` | All tabs and side-by-side groups in the window: `tabs`, `activeTab`, `activeGroup`, `groups`, `open()`, `activate()`, `close()`, `move()`, `split()`, `tabFromElement()`. Each group has an `overlay` element for floating UI (the find bar lives in `workspace.activeGroup.overlay`). Listen to `workspace.events` for `active:changed` and `tabs:changed`. |
-| `host` | The environment: `openFileDialog()`, `getPrinters()`, `print(options?)`, `kind` (`"tauri"` or `"web"`), `isMac`, `supportsWindows`, moving tabs between windows (`detachTab`, `requestTab`), and in the desktop app `annotate(data, edits)` (add or delete comments, see the comments plugin), `saveFile`/`saveFileAs`. |
+| `workspace` | All tabs and side-by-side groups in the window: `tabs`, `activeTab`, `activeGroup`, `groups`, `open()`, `activate()`, `close()`, `move()`, `split()`, `tabFromElement()`. Each group has an `overlay` element for floating UI (the find bar lives in `workspace.activeGroup.overlay`). Listen to `workspace.events` for `active:changed` and `tabs:changed`. `pendingWork` is what an update must not cut short, see [below](#surviving-an-update). |
+| `host` | The environment: `openFileDialog()`, `getPrinters()`, `print(options?)`, `kind` (`"tauri"` or `"web"`), `isMac`, `supportsWindows`, moving tabs between windows (`detachTab`, `requestTab`), and in the desktop app `annotate(data, edits)` (add or delete comments, see the comments plugin), `saveFile`/`saveFileAs`, and `updates` (finding and installing new versions; the updates plugin is its user interface). |
 | `subscriptions` | Put disposables here. Everything in it is released when the plugin deactivates. |
 
 Built-in items use orders in multiples of 10, so you can slot your own in
@@ -136,6 +136,24 @@ hands them to the tab's viewer with `viewer.current.replaceData(bytes)`. The
 document reloads at the same page, zoom and scroll position and counts as
 *modified* (`document:modified` fires, the tab shows a dot) until the user
 saves it with `file.save` / `file.saveAs`; closing it first asks to save.
+
+## Surviving an update
+
+Installing an update ends the app without the windows' usual close events. Before
+that, each window stops taking input, waits for work under way, and offers to save
+documents marked as modified. Tell it about anything else that would be lost:
+
+```ts
+// Work that finishes by itself. The optional text completes "Simpler PDF is still …",
+// for when it takes longer than the update waits (30 seconds).
+await workspace.pendingWork.track(exportPages(), "exporting pages");
+
+// Something only the user can finish: return what to tell them, or null if there is nothing.
+subscriptions.add(workspace.pendingWork.addDraftCheck(() => (input.value ? "A note isn’t finished. Save or discard it, then try again." : null)));
+```
+
+Both call the update off rather than lose anything. An open dialog from `overlays`
+does so by itself.
 
 ## Changing how pages are drawn
 

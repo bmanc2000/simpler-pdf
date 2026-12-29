@@ -8,9 +8,11 @@ import os from "node:os";
 import path from "node:path";
 import { application, isWindows } from "./helpers/paths.mjs";
 import { nativeDriver } from "./helpers/edgedriver.mjs";
+import { startUpdateServer } from "./helpers/mock-update-server.mjs";
 
 let driver;
 let dataDir;
+let updateServer;
 
 /** Resolves once something listens on the port. */
 async function waitForPort(port, timeout = 20000) {
@@ -65,6 +67,8 @@ export const config = {
     // Settings, keys' metadata and web storage go here, never to the user's profile (see files.rs).
     dataDir = await mkdtemp(path.join(os.tmpdir(), "simpler-pdf-e2e-"));
     process.env.SIMPLER_PDF_DATA_DIR = dataDir;
+    // Never the real releases: nothing is released until a spec says so.
+    updateServer = await startUpdateServer();
     const args = isWindows ? ["--native-driver", await nativeDriver()] : [];
     driver = spawn(process.env.TAURI_DRIVER || "tauri-driver", args, { stdio: ["ignore", "inherit", "inherit"] });
     driver.on("error", (error) => console.error("tauri-driver failed to start (cargo install tauri-driver --locked):", error.message));
@@ -73,6 +77,7 @@ export const config = {
 
   async onComplete() {
     driver?.kill();
+    await updateServer?.close();
     if (dataDir) await rm(dataDir, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 }).catch(() => {});
   },
 };
